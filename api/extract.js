@@ -1,5 +1,5 @@
 // Vercel serverless function. The Gemini API key stays on the server.
-const MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+const MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 
 const PROMPT = `Extract place details from a social media post (caption text and/or screenshot).
 Use empty strings for unknown text fields and never guess. If no specific real place is identifiable, set found to false.
