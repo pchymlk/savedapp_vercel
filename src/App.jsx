@@ -80,8 +80,8 @@ export default function App() {
     setBusy(true); setMsg("Reading your post… 👀");
     try {
       const r = await fetch("/api/extract", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: t, image: img }) });
-      const d = await r.json();
-      if (!r.ok) return setMsg("Something went wrong. Try again.");
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) return setMsg(d.error || `Request failed (${r.status}). Please try again.`);
       if (!d.found || !d.name) return setMsg("Couldn’t spot a specific place. Try a clearer screenshot or the full caption.");
       add({ name: cl(d.name, 80), area: cl(d.area, 60), city: cl(d.city, 60), category: COL[d.category] ? d.category : "Other", mustTry: (Array.isArray(d.mustTry) ? d.mustTry : []).slice(0, 3).map((m) => cl(m, 40)).filter(Boolean), summary: cl(d.summary, 100) });
       setText(""); setImg(null); setMsg("Saved! 🎉"); setTab("saved");
