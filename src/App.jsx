@@ -1,72 +1,140 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 
-const KEY = "saved:v2", FREE = 20;
-const CATEGORIES = ["Cafe", "Restaurant", "Street food", "Dessert", "Bar", "Attraction", "Hotel", "Shopping", "Study", "Recipe", "Travel", "Fashion", "Fitness", "Idea", "Other"];
-const COLORS = { Cafe:"#ffd24d", Restaurant:"#ff8ac0", "Street food":"#ffb36b", Dessert:"#f3a6ff", Bar:"#9bd8ff", Attraction:"#b9f3c0", Hotel:"#c9c6ff", Shopping:"#ffe29a", Study:"#c9ddff", Recipe:"#ffc6a5", Travel:"#b9f3c0", Fashion:"#f4c7dc", Fitness:"#c6e7d2", Idea:"#ded0ff", Other:"#e3e3e3" };
-const EMO = { Cafe:"☕", Restaurant:"🍽️", "Street food":"🌮", Dessert:"🍰", Bar:"🍹", Attraction:"🏞️", Hotel:"🛏️", Shopping:"🛍️", Study:"📚", Recipe:"🥣", Travel:"✈️", Fashion:"👗", Fitness:"🏃", Idea:"💡", Other:"📌" };
-const uid = () => globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-const load = () => { try { const current=localStorage.getItem(KEY); const v=JSON.parse(current||localStorage.getItem("saved:v1")||"[]"); return Array.isArray(v)?v.map(c=>({...c,contentType:c.contentType||( ["Cafe","Restaurant","Street food","Dessert","Bar","Attraction","Hotel","Shopping"].includes(c.category)?"place":"other"),popularItems:c.popularItems||[],keyPoints:c.keyPoints||[],definitions:c.definitions||[],flashcards:c.flashcards||[],ingredients:c.ingredients||[],steps:c.steps||[],tags:c.tags||[],openingHours:c.openingHours||[],reviews:c.reviews||[]})):[]; } catch { return []; } };
-const clean = (v) => Array.isArray(v)?v:[];
-const monthCount = (cards) => { const n=new Date(); return cards.filter(c=>{const d=new Date(c.at);return d.getMonth()===n.getMonth()&&d.getFullYear()===n.getFullYear();}).length; };
-function fileData(file, max=1300) { return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=reject;reader.onload=()=>{const img=new Image();img.onerror=reject;img.onload=()=>{const scale=Math.min(1,max/Math.max(img.width,img.height));const canvas=document.createElement("canvas");canvas.width=Math.round(img.width*scale);canvas.height=Math.round(img.height*scale);canvas.getContext("2d").drawImage(img,0,0,canvas.width,canvas.height);resolve(canvas.toDataURL("image/jpeg",.72));};img.src=reader.result;};reader.readAsDataURL(file);}); }
-async function videoFrames(file) { const url=URL.createObjectURL(file); try { const video=document.createElement("video");video.muted=true;video.preload="metadata";video.src=url;await new Promise((r,j)=>{video.onloadedmetadata=r;video.onerror=j;});const duration=video.duration||1;const times=[.12,.35,.58,.82].map(x=>Math.min(Math.max(0,duration*x),Math.max(0,duration-.1)));const frames=[];for(const time of times){video.currentTime=time;await new Promise((r,j)=>{video.onseeked=r;video.onerror=j;});const scale=Math.min(1,1100/Math.max(video.videoWidth,video.videoHeight));const canvas=document.createElement("canvas");canvas.width=Math.round(video.videoWidth*scale);canvas.height=Math.round(video.videoHeight*scale);canvas.getContext("2d").drawImage(video,0,0,canvas.width,canvas.height);frames.push(canvas.toDataURL("image/jpeg",.7));}return frames;} finally {URL.revokeObjectURL(url);} }
-function normaliseItem(p) { return { ...p, id:uid(), at:Date.now(), name:String(p.name||"Untitled item"), category:CATEGORIES.includes(p.category)?p.category:"Other", contentType:p.contentType||"other", mustTry:clean(p.mustTry), popularItems:clean(p.popularItems), keyPoints:clean(p.keyPoints), definitions:clean(p.definitions), flashcards:clean(p.flashcards), ingredients:clean(p.ingredients), steps:clean(p.steps), tags:clean(p.tags), openingHours:clean(p.openingHours), reviews:clean(p.reviews) }; }
+const KEY = "saved:v1", FREE = 20;
+const COL = { Cafe: "#ffd24d", Restaurant: "#ff8ac0", "Street food": "#ffb36b", Dessert: "#f3a6ff", Bar: "#9bd8ff", Attraction: "#b9f3c0", Hotel: "#c9c6ff", Shopping: "#ffe29a", Other: "#e3e3e3" };
+const EMO = { Cafe: "☕", Restaurant: "🍽️", "Street food": "🌮", Dessert: "🍰", Bar: "🍹", Attraction: "🏞️", Hotel: "🛏️", Shopping: "🛍️", Other: "📍" };
 
-function ItemCard({ c, onDelete }) {
-  const q=encodeURIComponent([c.name,c.address,c.area,c.city].filter(Boolean).join(", "));
-  const isPlace=c.contentType==="place"||["Cafe","Restaurant","Street food","Dessert","Bar","Attraction","Hotel","Shopping"].includes(c.category);
-  return <article className="card saved-card">
-    <div className="hd"><span className="sticker" style={{background:COLORS[c.category]||COLORS.Other}}>{EMO[c.category]||"📌"} {c.category}{c.demo?" · demo":""}</span><button className="x" aria-label={`Remove ${c.name}`} onClick={onDelete}>✕</button></div>
-    <h3>{c.name}</h3>
-    {(c.area||c.city||c.address)&&<p className="loc">{[c.address,c.area,c.city].filter(Boolean).join(" · ")}</p>}
-    {c.rating!=null&&<p className="rating">⭐ <b>{Number(c.rating).toFixed(1)}/5</b> <span>({c.ratingCount||0} ratings)</span></p>}
-    {c.summary&&<p>{c.summary}</p>}
-    {c.mustTry?.length>0&&<section className="detail"><b>Recommended in the post</b><div className="must">{c.mustTry.map((m,i)=><span key={i}>✨ {m}</span>)}</div></section>}
-    {c.popularItems?.length>0&&<section className="detail"><b>What people order</b><div className="must">{c.popularItems.map((m,i)=><span key={i}>🍴 {m}</span>)}</div></section>}
-    {c.atmosphere&&<section className="detail"><b>Atmosphere</b><p>{c.atmosphere}</p></section>}
-    {c.priceRange&&<p className="detail-line"><b>Price:</b> {c.priceRange}</p>}{c.priceLevel&&<p className="detail-line"><b>Google price level:</b> {String(c.priceLevel).replace("PRICE_LEVEL_","").toLowerCase()}</p>}{c.phone&&<p className="detail-line">☎ {c.phone}</p>}
-    {c.openingHours?.length>0&&<section className="detail"><b>Opening hours</b>{c.openingHours.map((h,i)=><p key={i}>{h}</p>)}</section>}
-    {c.reviews?.length>0&&<section className="detail"><b>Review highlights</b>{c.reviews.map((r,i)=><blockquote key={i}>“{r.text}” <small>{r.author?`— ${r.author}`:""}{r.rating?` · ${r.rating}/5`:""}</small></blockquote>)}</section>}
-    {c.website&&<p className="detail-line"><a href={c.website} target="_blank" rel="noreferrer">Official website ↗</a></p>}
-    {c.phone&&<p className="detail-line">☎ {c.phone}</p>}
-    {c.subject&&<p className="detail-line"><b>Subject:</b> {c.subject}</p>}{c.topic&&<p className="detail-line"><b>Topic:</b> {c.topic}</p>}
-    {c.keyPoints?.length>0&&<section className="detail"><b>Key points</b><ul>{c.keyPoints.map((x,i)=><li key={i}>{x}</li>)}</ul></section>}
-    {c.definitions?.length>0&&<section className="detail"><b>Key definitions</b>{c.definitions.map((x,i)=><p key={i}><b>{x.term}:</b> {x.meaning}</p>)}</section>}
-    {c.flashcards?.length>0&&<section className="detail"><b>Revision flashcards</b>{c.flashcards.map((x,i)=><details key={i}><summary>{x.question}</summary><p>{x.answer}</p></details>)}</section>}
-    {c.ingredients?.length>0&&<section className="detail"><b>Ingredients</b><ul>{c.ingredients.map((x,i)=><li key={i}>{x}</li>)}</ul></section>}
-    {c.steps?.length>0&&<section className="detail"><b>Steps</b><ol>{c.steps.map((x,i)=><li key={i}>{x}</li>)}</ol></section>}
-    {c.tags?.length>0&&<p className="loc">{c.tags.join(" · ")}</p>}
-    {isPlace&&<div className="row"><a className="btn pri" href={c.googleMapsUrl||`https://www.google.com/maps/search/?api=1&query=${q}`} target="_blank" rel="noreferrer">📍 Google Maps</a><a className="btn" href={`https://waze.com/ul?q=${q}&navigate=yes`} target="_blank" rel="noreferrer">🚗 Waze</a></div>}
-    {c.sourceUrl&&<p className="source"><a href={c.sourceUrl} target="_blank" rel="noreferrer">Original post ↗</a></p>}
-  </article>;
+const load = () => { try { return JSON.parse(localStorage.getItem(KEY) || "[]"); } catch { return []; } };
+const monthCount = (cards) => { const n = new Date(); return cards.filter((c) => { const d = new Date(c.at); return d.getMonth() === n.getMonth() && d.getFullYear() === n.getFullYear(); }).length; };
+const cl = (v, n) => String(v || "").trim().slice(0, n);
+
+// Shrinks a screenshot to max 1024px and returns a JPEG data URL
+function shrink(file) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onerror = rej;
+    r.onload = () => {
+      const i = new Image();
+      i.onerror = rej;
+      i.onload = () => {
+        const s = Math.min(1, 1024 / Math.max(i.width, i.height)), c = document.createElement("canvas");
+        c.width = Math.round(i.width * s); c.height = Math.round(i.height * s);
+        c.getContext("2d").drawImage(i, 0, 0, c.width, c.height);
+        res(c.toDataURL("image/jpeg", 0.7));
+      };
+      i.src = r.result;
+    };
+    r.readAsDataURL(file);
+  });
 }
-function ReviewItem({item,onChange,onToggle}) { const updateCategory=(category)=>onChange({...item,category,contentType:category==="Study"?"study":["Cafe","Restaurant","Street food","Dessert","Bar","Attraction","Hotel","Shopping"].includes(category)?"place":category==="Recipe"?"recipe":category==="Travel"?"travel":category==="Fashion"?"fashion":category==="Fitness"?"fitness":"other"}); return <article className="review-item">
-  <label className="review-select"><input type="checkbox" checked={item.selected!==false} onChange={e=>onToggle(e.target.checked)}/><span>Include</span></label>
-  <label className="field-label">Title<input value={item.name} onChange={e=>onChange({...item,name:e.target.value})}/></label>
-  <label className="field-label">Category<select value={item.category} onChange={e=>updateCategory(e.target.value)}>{CATEGORIES.map(c=><option key={c}>{c}</option>)}</select></label>
-  <label className="field-label">Summary<textarea rows="2" value={item.summary||""} onChange={e=>onChange({...item,summary:e.target.value})}/></label>
-  {item.category==="Study"&&<><label className="field-label">Subject<input value={item.subject||""} onChange={e=>onChange({...item,subject:e.target.value})}/></label><label className="field-label">Topic<input value={item.topic||""} onChange={e=>onChange({...item,topic:e.target.value})}/></label></>}
-  {item.category!=="Study"&&<label className="field-label">Location / area<input value={item.address||item.area||""} onChange={e=>onChange({...item,address:e.target.value})}/></label>}
-</article>; }
 
-export default function App(){
-  const [cards,setCards]=useState(load);const [tab,setTab]=useState("add");const [category,setCategory]=useState("All");const [query,setQuery]=useState("");const [text,setText]=useState("");const [media,setMedia]=useState([]);const [review,setReview]=useState([]);const [message,setMessage]=useState("");const [busy,setBusy]=useState(false);
-  useEffect(()=>{try{localStorage.setItem(KEY,JSON.stringify(cards));}catch{setMessage("Storage is full. Remove a few large saved items and try again.");}},[cards]);
-  const used=monthCount(cards);const visible=useMemo(()=>cards.filter(c=>(category==="All"||c.category===category)&&[c.name,c.area,c.city,c.address,c.category,c.summary,c.subject,c.topic,...(c.mustTry||[]),...(c.keyPoints||[])].join(" ").toLowerCase().includes(query.toLowerCase())),[cards,category,query]);
-  async function pickFiles(e){const files=[...e.target.files].slice(0,6-media.length);e.target.value="";try{const next=[];for(const f of files){if(f.type.startsWith("image/")){next.push({kind:"image",name:f.name,preview:await fileData(f)});}else if(f.type.startsWith("video/")){const frames=await videoFrames(f);frames.forEach((preview,i)=>next.push({kind:"frame",name:`${f.name} · frame ${i+1}`,preview}));}}setMedia(old=>[...old,...next].slice(0,8));setMessage("");}catch{setMessage("Couldn't read that media. Try a smaller video or add screenshots instead.");}}
-  async function extract(){if(!text.trim()&&!media.length){setMessage("Paste a social link or caption, or add screenshots/videos first.");return;}if(used>=FREE){setMessage("You've used your 20 free saves this month.");return;}setBusy(true);setMessage("Reading your content and sorting the items… 👀");try{const r=await fetch("/api/extract",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text,images:media.map(m=>m.preview)})});const d=await r.json();if(!r.ok)throw new Error(d.detail||d.error||`Request failed (${r.status})`);const found=(d.items||[]).map(normaliseItem);if(!found.length){setMessage(d.message||"No clear items found. Try adding clearer screenshots or the full caption.");return;}setReview(found.map(x=>({...x,selected:true})));setMessage(d.note||`${found.length} item${found.length===1?"":"s"} found. Review them before saving.`);setTab("review");}catch(e){setMessage(e.message||"Something went wrong. Try again.");}finally{setBusy(false);}}
-  function saveSelected(){const selected=review.filter(x=>x.selected!==false).map(({selected,...x})=>x);const room=FREE-used;if(!selected.length){setMessage("Select at least one item to save.");return;}if(room<=0){setMessage("You've reached this month's free-save limit.");return;}const take=selected.slice(0,room);setCards(old=>[...take,...old]);setReview([]);setText("");setMedia([]);setTab("saved");setMessage(`Saved ${take.length} item${take.length===1?"":"s"}! 🎉${selected.length>take.length?` ${selected.length-take.length} did not fit your monthly free saves.`:""}`);}
-  function demo(){const sample=[{name:"Cloud 9 Café",category:"Cafe",contentType:"place",area:"Tanjung Aru",city:"Kota Kinabalu",mustTry:["Pandan latte","Gula Melaka croffle"],popularItems:["Pandan latte"],summary:"Sunset views and a relaxed cafe interior.",atmosphere:"Casual, scenic seating."},{name:"Week 3 — Data Visualisation",category:"Study",contentType:"study",subject:"FIT3179",topic:"Visual encoding",summary:"A sample study card with revision points.",keyPoints:["Use position and length for accurate quantitative comparisons.","Use colour hue for categories rather than ordered quantitative values."],definitions:[{term:"Choropleth map",meaning:"A map that encodes data values by shading geographic regions."}],flashcards:[{question:"What should a choropleth map use?",answer:"Normalised or relative data."}]}].map(x=>({...normaliseItem(x),demo:true,at:Date.now()}));setReview(sample.map(x=>({...x,selected:true})));setTab("review");}
-  function updateReview(id,patch){setReview(old=>old.map(x=>x.id===id?{...x,...patch}:x));}
-  return <main className="wrap">
-    <header className="top"><h1 className="logo"><span>Saved!</span></h1><div className="pill">{used}/{FREE} free saves</div></header><p className="sub">Save anything. Find it when you need it. ✨</p>
-    <nav className="tabs"><button aria-selected={tab==="add"} onClick={()=>{setTab("add");setMessage("");}}>✨ Add</button><button aria-selected={tab==="review"} onClick={()=>setTab("review")} disabled={!review.length}>🪄 Review ({review.length})</button><button aria-selected={tab==="saved"} onClick={()=>{setTab("saved");setMessage("");}}>📌 Saved ({cards.length})</button></nav>
-    {tab==="add"&&<section className="card"><h2>Drop a post or screenshot 👀</h2><textarea value={text} onChange={e=>setText(e.target.value)} placeholder="Paste a TikTok, Instagram Reel, post link, caption or notes…"/><div className="acts"><label className="btn file">📸 Add screenshots / video<input type="file" accept="image/*,video/*" multiple onChange={pickFiles}/></label></div>
-      {media.length>0&&<div className="media-preview">{media.map((m,i)=><div key={i} className="media-thumb"><img src={m.preview} alt={m.name}/><small>{m.kind==="frame"?"Video frame":m.name}</small><button onClick={()=>setMedia(old=>old.filter((_,j)=>i!==j))}>×</button></div>)}</div>}
-      <div className="acts"><button className="pri" disabled={busy} onClick={extract}>{busy?"Reading…":"Analyse & review ✨"}</button><button onClick={demo}>Try demo</button></div><p className="msg" aria-live="polite">{message}</p><p className="hint">One post can create many cards across different categories. Uploaded videos are sampled into frames; social links may only expose public captions and cover images, so add screenshots when a carousel or video scene is missing.</p>
-    </section>}
-    {tab==="review"&&<section><div className="section-head"><div><h2>Review your finds</h2><p className="hint">Edit titles and categories, uncheck anything you don't want to save.</p></div><button className="pri" onClick={saveSelected}>Save selected</button></div>{review.map(item=><ReviewItem key={item.id} item={item} onChange={p=>updateReview(item.id,p)} onToggle={v=>updateReview(item.id,{selected:v})}/>)}{review.length===0&&<p className="empty">Nothing waiting for review.</p>}</section>}
-    {tab==="saved"&&<section><input className="search" type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search places, notes, recipes…"/><div className="chips"><button aria-pressed={category==="All"} onClick={()=>setCategory("All")}>All</button>{CATEGORIES.filter(c=>cards.some(x=>x.category===c)).map(c=><button key={c} aria-pressed={category===c} onClick={()=>setCategory(c)}>{EMO[c]} {c}</button>)}</div>{visible.map(c=><ItemCard key={c.id} c={c} onDelete={()=>setCards(old=>old.filter(x=>x.id!==c.id))}/>)}{cards.length===0&&<p className="empty">Nothing saved yet 🫥<br/>Add your first post!</p>}{cards.length>0&&!visible.length&&<p className="empty">No saved items match your search.</p>}</section>}
-    {tab!=="review"&&message&&tab==="saved"&&<p className="msg">{message}</p>}
-  </main>;
+function Card({ c, onDel }) {
+  const q = encodeURIComponent([c.name, c.area, c.city].filter(Boolean).join(", "));
+  return (
+    <article className="card">
+      <div className="hd">
+        <span className="sticker" style={{ background: COL[c.category] || COL.Other }}>{EMO[c.category] || "📍"} {c.category}{c.demo ? " · demo" : ""}</span>
+        <button className="x" aria-label={"Remove " + c.name} onClick={onDel}>✕</button>
+      </div>
+      <h3>{c.name}</h3>
+      <p className="loc">{[c.area, c.city].filter(Boolean).join(" · ")}</p>
+      {c.mustTry.length > 0 && <div className="must">{c.mustTry.map((m) => <span key={m}>⭐ {m}</span>)}</div>}
+      {c.address && <p className="loc">📍 {c.address}</p>}
+      {c.summary && <p>{c.summary}</p>}
+      {c.cuisine && <p>🍴 Cuisine: {c.cuisine}</p>}
+      {c.openingHours && <p>🕒 Opening hours: {c.openingHours}</p>}
+      {c.phone && <p>☎️ {c.phone}</p>}
+      <div className="row">
+        <a className="btn pri" href={c.latitude && c.longitude ? "https://www.google.com/maps/search/?api=1&query=" + c.latitude + "," + c.longitude : "https://www.google.com/maps/search/?api=1&query=" + q} target="_blank" rel="noopener noreferrer">📍 Google Maps</a>
+        <a className="btn" href={"https://waze.com/ul?q=" + q + "&navigate=yes"} target="_blank" rel="noopener noreferrer">🚗 Waze</a>
+        {c.osmUrl && <a className="btn" href={c.osmUrl} target="_blank" rel="noopener noreferrer">🗺️ OpenStreetMap</a>}
+        {c.website && <a className="btn" href={c.website} target="_blank" rel="noopener noreferrer">🌐 Website</a>}
+      </div>
+      {c.osmUrl && <p className="hint">Place details © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>.</p>}
+    </article>
+  );
+}
+
+export default function App() {
+  const [cards, setCards] = useState(load);
+  const [tab, setTab] = useState("add");
+  const [cat, setCat] = useState("All");
+  const [q, setQ] = useState("");
+  const [text, setText] = useState("");
+  const [imgs, setImgs] = useState([]);
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify(cards)); } catch {} }, [cards]);
+
+  const used = monthCount(cards);
+  const cats = ["All", ...new Set(cards.map((c) => c.category))];
+  const s = q.toLowerCase();
+  const list = cards.filter((c) => (cat === "All" || c.category === cat) && (!s || [c.name, c.area, c.city, c.category, c.summary, ...c.mustTry].join(" ").toLowerCase().includes(s)));
+
+  async function pick(e) {
+    const fs = [...e.target.files].slice(0, 5 - imgs.length);
+    e.target.value = "";
+    try { const out = await Promise.all(fs.map(shrink)); setImgs([...imgs, ...out]); setMsg(""); } catch { setMsg("Couldn’t read that image. Try another one."); }
+  }
+
+  async function extract() {
+    const t = text.trim();
+    if (!t && !imgs.length) return setMsg("Paste a link or caption, or add screenshots first.");
+    const room = FREE - used;
+    if (room <= 0) return setMsg("You’ve used your 20 free saves this month. Premium unlocks unlimited saves.");
+    setBusy(true); setMsg("Reading your post… 👀");
+    try {
+      const r = await fetch("/api/extract", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: t, images: imgs }) });
+      const d = await r.json().catch(() => null);
+      if (!r.ok || !d) {
+        console.error("extract failed", r.status, d);
+        return setMsg(r.status === 404 ? "AI endpoint not found. Open your deployed Vercel link, because npm run dev can’t run /api." : "AI error (" + r.status + "): " + String((d && (d.detail || d.error)) || "no details").slice(0, 160));
+      }
+      const seen = new Set();
+      const found = (Array.isArray(d.places) ? d.places : []).map((p) => ({ name: cl(p.name, 80), area: cl(p.area, 60), city: cl(p.city, 60), category: COL[p.category] ? p.category : "Other", mustTry: (Array.isArray(p.mustTry) ? p.mustTry : []).slice(0, 3).map((m) => cl(m, 40)).filter(Boolean), summary: cl(p.summary, 100), address: cl(p.address, 240), latitude: Number(p.latitude) || null, longitude: Number(p.longitude) || null, website: cl(p.website, 300), phone: cl(p.phone, 60), openingHours: cl(p.openingHours, 180), cuisine: cl(p.cuisine, 100), osmUrl: cl(p.osmUrl, 300) })).filter((p) => p.name && !seen.has(p.name.toLowerCase()) && seen.add(p.name.toLowerCase()));
+      if (!found.length) return setMsg(d.message || "Couldn’t spot a specific place. Try a clearer screenshot or the full caption.");
+      const take = found.slice(0, room), at = Date.now();
+      setCards([...take.map((c) => ({ id: crypto.randomUUID(), at, ...c })), ...cards]);
+      setText(""); setImgs([]); setTab("saved");
+      setMsg("Saved " + take.length + " place" + (take.length > 1 ? "s" : "") + "! 🎉" + (found.length > take.length ? " " + (found.length - take.length) + " more didn’t fit in your 20 free saves." : "") + (d.note ? " " + d.note : ""));
+    } catch { setMsg("Something went wrong. Try again."); } finally { setBusy(false); }
+  }
+
+  return (
+    <div className="wrap">
+      <div className="top"><h1 className="logo"><span>Saved!</span></h1><div className="pill">{used}/{FREE} free saves</div></div>
+      <p className="sub">Save a post. Find the place. 📍</p>
+      <div className="tabs" role="tablist">
+        <button role="tab" aria-selected={tab === "add"} onClick={() => { setTab("add"); setMsg(""); }}>✨ Add</button>
+        <button role="tab" aria-selected={tab === "saved"} onClick={() => { setTab("saved"); setMsg(""); }}>📌 Saved ({cards.length})</button>
+      </div>
+
+      {tab === "add" ? (
+        <section className="card">
+          <h2>Drop a post 👀</h2>
+          <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="Paste a TikTok or Instagram link, or the caption…" />
+          {imgs.length > 0 && <div style={{ display: "flex", gap: 8, overflowX: "auto", marginTop: 12 }}>{imgs.map((u, i) => <div key={i} style={{ position: "relative", flex: "none" }}><img src={u} alt={"Screenshot " + (i + 1)} style={{ height: 110, display: "block", border: "2px solid var(--line)", borderRadius: 12 }} /><button aria-label="Remove screenshot" style={{ position: "absolute", top: 4, right: 4, padding: "0 8px", borderRadius: 99 }} onClick={() => setImgs(imgs.filter((_, k) => k !== i))}>✕</button></div>)}</div>}
+          <div className="acts">
+            <label className="btn file">📸 Add screenshots (up to 5)<input type="file" accept="image/*" multiple onChange={pick} /></label>
+          </div>
+          <div className="acts">
+            <button className="pri" disabled={busy} onClick={extract}>Make my card ✨</button>
+            <button onClick={() => { setCards([{ id: crypto.randomUUID(), at: Date.now(), name: "Cloud 9 Café", area: "Tanjung Aru", city: "Kota Kinabalu", category: "Cafe", mustTry: ["Pandan latte", "Gula Melaka croffle"], summary: "Sunset views and a dreamy pastel interior.", demo: true }, ...cards]); setTab("saved"); }}>Try a demo</button>
+          </div>
+          <p className="msg" aria-live="polite">{msg}</p>
+          <p className="hint">Tip: a screenshot or the full caption works best. Links work for public posts but only share the caption and cover image. For photo slides, videos or private posts, add screenshots. One post can give several places.</p>
+        </section>
+      ) : (
+        <section>
+          {msg && <p className="msg" aria-live="polite">{msg}</p>}
+          <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search cafés, dishes, places…" aria-label="Search saved places" />
+          <div className="chips">{cats.map((c) => <button key={c} aria-pressed={c === cat} onClick={() => setCat(c)}>{c}</button>)}</div>
+          {list.map((c) => <Card key={c.id} c={c} onDel={() => setCards(cards.filter((k) => k.id !== c.id))} />)}
+          {cards.length === 0 && <p className="empty">Nothing saved yet 🫥<br />Add your first post!</p>}
+          <div className="card prem"><h3>Saved! Premium ✨</h3><p>Unlimited saves, shared group lists and map view. Coming soon.</p></div>
+        </section>
+      )}
+    </div>
+  );
 }
