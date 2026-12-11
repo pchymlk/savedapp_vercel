@@ -75,14 +75,16 @@ export default function App() {
   async function extract() {
     const t = text.trim();
     if (!t && !img) return setMsg("Paste a caption or add a screenshot first.");
-    if (!img && /^https?:\/\/\S+$/.test(t)) return setMsg("Links can’t be opened yet. Paste the caption or upload a screenshot instead.");
     if (used >= FREE) return setMsg("You’ve used your 20 free saves this month. Premium unlocks unlimited saves.");
     setBusy(true); setMsg("Reading your post… 👀");
     try {
       const r = await fetch("/api/extract", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: t, image: img }) });
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok) return setMsg(d.error || `Request failed (${r.status}). Please try again.`);
-      if (!d.found || !d.name) return setMsg("Couldn’t spot a specific place. Try a clearer screenshot or the full caption.");
+      const d = await r.json().catch(() => null);
+      if (!r.ok || !d) {
+        console.error("extract failed", r.status, d);
+        return setMsg(r.status === 404 ? "AI endpoint not found. Open your deployed Vercel link, because npm run dev can’t run /api." : "AI error (" + r.status + "): " + String((d && (d.detail || d.error)) || "no details").slice(0, 160));
+      }
+      if (!d.found || !d.name) return setMsg(d.reason === "link_unreadable" ? "Couldn’t read that link (the post may be private or blocked). Paste the caption or upload a screenshot instead." : "Couldn’t spot a specific place. Try a clearer screenshot or the full caption.");
       add({ name: cl(d.name, 80), area: cl(d.area, 60), city: cl(d.city, 60), category: COL[d.category] ? d.category : "Other", mustTry: (Array.isArray(d.mustTry) ? d.mustTry : []).slice(0, 3).map((m) => cl(m, 40)).filter(Boolean), summary: cl(d.summary, 100) });
       setText(""); setImg(null); setMsg("Saved! 🎉"); setTab("saved");
     } catch { setMsg("Something went wrong. Try again."); } finally { setBusy(false); }
@@ -100,7 +102,7 @@ export default function App() {
       {tab === "add" ? (
         <section className="card">
           <h2>Drop a post 👀</h2>
-          <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="Paste the caption (and link) from the TikTok or Reel…" />
+          <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="Paste a TikTok or Instagram link, or the caption…" />
           {img && <img id="prev" src={img} alt="Screenshot preview" />}
           <div className="acts">
             <label className="btn file">📸 Upload screenshot<input type="file" accept="image/*" onChange={pick} /></label>
@@ -111,7 +113,7 @@ export default function App() {
             <button onClick={() => { add({ name: "Cloud 9 Café", area: "Tanjung Aru", city: "Kota Kinabalu", category: "Cafe", mustTry: ["Pandan latte", "Gula Melaka croffle"], summary: "Sunset views and a dreamy pastel interior.", demo: true }); setTab("saved"); }}>Try a demo</button>
           </div>
           <p className="msg" aria-live="polite">{msg}</p>
-          <p className="hint">Tip: a screenshot or the full caption works best. Plain links can’t be opened yet, because apps like Instagram and TikTok block automatic link reading.</p>
+          <p className="hint">Tip: a screenshot or the full caption works best. Links work for public posts. If one can’t be read, paste the caption or upload a screenshot.</p>
         </section>
       ) : (
         <section>
