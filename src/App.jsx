@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import L from "leaflet";
+import "leaflet/dist/leaflet.css";
 
 const KEY = "saved:v1", FREE = 20;
 const COL = { Cafe: "#ffd24d", Restaurant: "#ff8ac0", "Street food": "#ffb36b", Dessert: "#f3a6ff", Bar: "#9bd8ff", Attraction: "#b9f3c0", Hotel: "#c9c6ff", Shopping: "#ffe29a", Study: "#b7e4ff", Recipe: "#ffcf9e", Travel: "#c8f7dc", Fashion: "#ffc2e2", Fitness: "#d6ffa8", Idea: "#fff0a6", Other: "#e3e3e3" };
@@ -7,6 +9,9 @@ const EMO = { Cafe: "☕", Restaurant: "🍽️", "Street food": "🌮", Dessert
 const load = () => { try { return JSON.parse(localStorage.getItem(KEY) || "[]"); } catch { return []; } };
 const monthCount = (cards) => { const n = new Date(); return cards.filter((c) => { const d = new Date(c.at); return d.getMonth() === n.getMonth() && d.getFullYear() === n.getFullYear(); }).length; };
 const cl = (v, n) => String(v || "").trim().slice(0, n);
+const LIME = "#d4f08a";
+const sel = { flex: 1, font: "inherit", border: "2px solid var(--line)", borderRadius: 14, padding: "8px 10px", background: "var(--bg)", color: "var(--ink)" };
+const chip = (on) => ({ padding: "4px 12px", borderRadius: 99, fontSize: 14, background: on ? LIME : undefined, color: on ? "#1c2e1c" : undefined });
 const A = (v) => (Array.isArray(v) ? v : []);
 const arr = (v, n, l) => A(v).slice(0, n).map((x) => cl(x, l)).filter(Boolean);
 const safeUrl = (u) => (/^https?:\/\//i.test(String(u || "")) ? cl(u, 400) : "");
@@ -45,7 +50,7 @@ function shrink(file) {
 
 const D = ({ t, children }) => <details style={{ margin: "8px 0" }}><summary style={{ cursor: "pointer", fontWeight: 800 }}>{t}</summary>{children}</details>;
 
-function Card({ c, onDel }) {
+function Card({ c, onDel, onPatch, onShare, dist }) {
   const q = encodeURIComponent([c.name, c.area, c.city].filter(Boolean).join(", "));
   const place = !c.contentType || c.contentType === "place" || c.contentType === "travel";
   const must = A(c.mustTry), pop = A(c.popularItems), pts = A(c.keyPoints), defs = A(c.definitions), fc = A(c.flashcards), ing = A(c.ingredients), steps = A(c.steps), tags = A(c.tags);
@@ -57,6 +62,12 @@ function Card({ c, onDel }) {
         <button className="x" aria-label={"Remove " + c.name} onClick={onDel}>✕</button>
       </div>
       <h3>{c.name}</h3>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "4px 0 8px" }}>
+        <button style={chip(c.fav)} aria-pressed={!!c.fav} onClick={() => onPatch({ fav: !c.fav })}>{c.fav ? "★ Favourite" : "☆ Favourite"}</button>
+        <button style={chip(c.been)} aria-pressed={!!c.been} onClick={() => onPatch({ been: !c.been })}>{c.been ? "✓ Been there" : "○ To visit"}</button>
+        <button style={chip(false)} onClick={onShare}>↗ Share</button>
+      </div>
+      {dist != null && <p className="loc">🧭 {dist < 1 ? Math.round(dist * 1000) + " m" : dist.toFixed(1) + " km"} away</p>}
       {(c.subject || c.topic) && <p className="loc">{[c.subject, c.topic].filter(Boolean).join(" · ")}</p>}
       {place && (c.area || c.city) && <p className="loc">{[c.area, c.city].filter(Boolean).join(" · ")}</p>}
       {place && c.address && <p className="loc">📍 {c.address}</p>}
@@ -75,6 +86,7 @@ function Card({ c, onDel }) {
       {steps.length > 0 && <D t="Steps"><ol>{steps.map((k, i) => <li key={i}>{k}</li>)}</ol></D>}
       {tags.length > 0 && <div className="must">{tags.map((t) => <span key={t}>#{t}</span>)}</div>}
       {c.evidence && <p className="hint">From the post: {c.evidence}</p>}
+      <D t="📝 My notes"><textarea value={c.note || ""} onChange={(e) => onPatch({ note: e.target.value })} placeholder="Who to go with, what to order…" style={{ minHeight: 70 }} /></D>
       <div className="row" style={{ flexWrap: "wrap" }}>
         {place && <a className="btn pri" href={maps} target="_blank" rel="noopener noreferrer">📍 Google Maps</a>}
         {place && <a className="btn" href={"https://waze.com/ul?q=" + q + "&navigate=yes"} target="_blank" rel="noopener noreferrer">🚗 Waze</a>}
@@ -87,6 +99,32 @@ function Card({ c, onDel }) {
   );
 }
 
+function MapView({ cards }) {
+  const el = useRef(null);
+  const pins = cards.filter((c) => c.latitude && c.longitude);
+  useEffect(() => {
+    if (!el.current || !pins.length) return;
+    const map = L.map(el.current);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap contributors" }).addTo(map);
+    const pts = pins.map((c) => {
+      const box = document.createElement("div"), b = document.createElement("b"), a = document.createElement("a");
+      b.textContent = c.name; a.textContent = "Open in Google Maps"; a.href = "https://www.google.com/maps/search/?api=1&query=" + c.latitude + "," + c.longitude; a.target = "_blank"; a.rel = "noopener noreferrer";
+      box.append(b, document.createElement("br"), a);
+      L.circleMarker([c.latitude, c.longitude], { radius: 10, color: "#1c2e1c", weight: 2, fillColor: COL[c.category] || COL.Other, fillOpacity: 1 }).addTo(map).bindPopup(box);
+      return [c.latitude, c.longitude];
+    });
+    map.fitBounds(pts, { padding: [30, 30], maxZoom: 15 });
+    return () => map.remove();
+  }, [cards]);
+  return (
+    <section className="card">
+      <h2>Your map 🗺️</h2>
+      {pins.length ? <div ref={el} style={{ height: "55vh", borderRadius: 14, border: "2px solid var(--line)" }} /> : <p>No pins yet. Pins appear for places OpenStreetMap could locate, so add a well-known place and it will show up here.</p>}
+      <p className="hint">{pins.length} of {cards.length} saved cards have a map pin.</p>
+    </section>
+  );
+}
+
 export default function App() {
   const [cards, setCards] = useState(load);
   const [tab, setTab] = useState("add");
@@ -96,13 +134,46 @@ export default function App() {
   const [imgs, setImgs] = useState([]);
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
+  const [sort, setSort] = useState("new");
+  const [filt, setFilt] = useState("all");
+  const [pos, setPos] = useState(null);
 
   useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify(cards)); } catch {} }, [cards]);
 
   const used = monthCount(cards);
   const cats = ["All", ...new Set(cards.map((c) => c.category))];
   const s = q.toLowerCase();
-  const list = cards.filter((c) => (cat === "All" || c.category === cat) && (!s || [c.name, c.area, c.city, c.category, c.summary, c.subject, c.topic, ...A(c.mustTry), ...A(c.keyPoints), ...A(c.tags)].join(" ").toLowerCase().includes(s)));
+  const km = (c) => { if (!pos || !c.latitude || !c.longitude) return null; const r = (x) => (x * Math.PI) / 180, h = Math.sin(r(c.latitude - pos.latitude) / 2) ** 2 + Math.cos(r(pos.latitude)) * Math.cos(r(c.latitude)) * Math.sin(r(c.longitude - pos.longitude) / 2) ** 2; return 12742 * Math.asin(Math.sqrt(h)); };
+  let list = cards.filter((c) => (cat === "All" || c.category === cat) && (!s || [c.name, c.area, c.city, c.category, c.summary, c.subject, c.topic, ...A(c.mustTry), ...A(c.keyPoints), ...A(c.tags)].join(" ").toLowerCase().includes(s))).filter((c) => filt === "all" || (filt === "fav" && c.fav) || (filt === "visit" && !c.been) || (filt === "been" && c.been));
+  if (sort === "az") list = [...list].sort((a, b) => a.name.localeCompare(b.name));
+  if (sort === "near") list = [...list].sort((a, b) => (km(a) ?? 1e9) - (km(b) ?? 1e9));
+
+  const patch = (id, p) => setCards((cs) => cs.map((c) => (c.id === id ? { ...c, ...p } : c)));
+  const where = (c) => [c.area, c.city].filter(Boolean).join(", ");
+  const mapsUrl = (c) => "https://www.google.com/maps/search/?api=1&query=" + (c.latitude && c.longitude ? c.latitude + "," + c.longitude : encodeURIComponent([c.name, c.area, c.city].filter(Boolean).join(", ")));
+  async function copy(t, ok) { try { await navigator.clipboard.writeText(t); setMsg(ok); } catch { setMsg("Couldn’t copy. Try again."); } }
+  async function share(c) {
+    const text = c.name + (where(c) ? " – " + where(c) : "");
+    if (navigator.share) { try { await navigator.share({ title: c.name, text, url: mapsUrl(c) }); return; } catch (e) { if (e && e.name === "AbortError") return; } }
+    copy(text + "\n" + mapsUrl(c), "Copied to share 📋");
+  }
+  const copyList = () => copy(list.map((c) => "• " + c.name + (where(c) ? " – " + where(c) : "") + "\n  " + mapsUrl(c)).join("\n"), "Copied " + list.length + " saved items 📋");
+  function exportJson() { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(cards, null, 2)], { type: "application/json" })); a.download = "saved-backup.json"; a.click(); URL.revokeObjectURL(a.href); }
+  async function importJson(e) {
+    const f = e.target.files[0]; e.target.value = "";
+    if (!f) return;
+    try {
+      const data = JSON.parse(await f.text());
+      if (!Array.isArray(data)) throw new Error("bad");
+      const ids = new Set(cards.map((c) => c.id));
+      const more = data.filter((c) => c && c.name && !ids.has(c.id)).slice(0, 500).map((c) => ({ ...norm(c), id: cl(c.id, 60) || crypto.randomUUID(), at: Number(c.at) || Date.now(), fav: !!c.fav, been: !!c.been, note: cl(c.note, 1000), demo: !!c.demo }));
+      setCards([...cards, ...more]); setMsg("Restored " + more.length + " cards ✅");
+    } catch { setMsg("That file isn’t a Saved! backup."); }
+  }
+  function onSort(v) {
+    setSort(v);
+    if (v === "near" && !pos) { if (navigator.geolocation) navigator.geolocation.getCurrentPosition((p) => setPos({ latitude: p.coords.latitude, longitude: p.coords.longitude }), () => setMsg("Allow location access to sort by distance.")); else setMsg("Location isn’t available on this device."); }
+  }
 
   async function pick(e) {
     const fs = [...e.target.files].slice(0, 5 - imgs.length);
@@ -127,10 +198,13 @@ export default function App() {
       const raw = Array.isArray(d.items) ? d.items : Array.isArray(d.places) ? d.places : [];
       const found = raw.map(norm).filter((p) => { const id = p.contentType + ":" + p.name.toLowerCase(); return p.name && !seen.has(id) && seen.add(id); });
       if (!found.length) return setMsg(d.message || "Couldn’t find anything to save. Try the place name plus city, a clearer screenshot or the full caption.");
-      const take = found.slice(0, room), at = Date.now();
+      const have = new Set(cards.map((c) => (c.contentType || "place") + ":" + c.name.toLowerCase() + ":" + (c.city || "").toLowerCase()));
+      const fresh = found.filter((p) => !have.has(p.contentType + ":" + p.name.toLowerCase() + ":" + p.city.toLowerCase()));
+      if (!fresh.length) return setMsg("You’ve already saved that one ✅");
+      const take = fresh.slice(0, room), at = Date.now();
       setCards([...take.map((c) => ({ id: crypto.randomUUID(), at, ...c })), ...cards]);
       setText(""); setImgs([]); setTab("saved");
-      setMsg("Saved " + take.length + " item" + (take.length > 1 ? "s" : "") + "! 🎉" + (found.length > take.length ? " " + (found.length - take.length) + " more didn’t fit in your 20 free saves." : "") + (d.note ? " " + d.note : ""));
+      setMsg("Saved " + take.length + " item" + (take.length > 1 ? "s" : "") + "! 🎉" + (fresh.length > take.length ? " " + (fresh.length - take.length) + " more didn’t fit in your 20 free saves." : "") + (found.length > fresh.length ? " " + (found.length - fresh.length) + " already saved, skipped." : "") + (d.note ? " " + d.note : ""));
     } catch { setMsg("Something went wrong. Try again."); } finally { setBusy(false); }
   }
 
@@ -141,6 +215,7 @@ export default function App() {
       <div className="tabs" role="tablist">
         <button role="tab" aria-selected={tab === "add"} onClick={() => { setTab("add"); setMsg(""); }}>✨ Add</button>
         <button role="tab" aria-selected={tab === "saved"} onClick={() => { setTab("saved"); setMsg(""); }}>📌 Saved ({cards.length})</button>
+        <button role="tab" aria-selected={tab === "map"} onClick={() => { setTab("map"); setMsg(""); }}>🗺️ Map</button>
       </div>
 
       {tab === "add" ? (
@@ -158,14 +233,25 @@ export default function App() {
           <p className="msg" aria-live="polite">{msg}</p>
           <p className="hint">Tip: you can type a place name, paste a caption or add screenshots. Links only share what the post makes public, so add screenshots for slides, videos or private posts. One post can give several cards: places, study notes or recipes.</p>
         </section>
+      ) : tab === "map" ? (
+        <MapView cards={cards} />
       ) : (
         <section>
           {msg && <p className="msg" aria-live="polite">{msg}</p>}
           <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search places, notes, recipes…" aria-label="Search saved places" />
           <div className="chips">{cats.map((c) => <button key={c} aria-pressed={c === cat} onClick={() => setCat(c)}>{c}</button>)}</div>
-          {list.map((c) => <Card key={c.id} c={c} onDel={() => setCards(cards.filter((k) => k.id !== c.id))} />)}
+          <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+            <select aria-label="Filter" value={filt} onChange={(e) => setFilt(e.target.value)} style={sel}><option value="all">All</option><option value="fav">★ Favourites</option><option value="visit">To visit</option><option value="been">Been there</option></select>
+            <select aria-label="Sort" value={sort} onChange={(e) => onSort(e.target.value)} style={sel}><option value="new">Newest</option><option value="near">Nearest</option><option value="az">A–Z</option></select>
+          </div>
+          {list.map((c) => <Card key={c.id} c={c} dist={km(c)} onPatch={(p) => patch(c.id, p)} onShare={() => share(c)} onDel={() => setCards(cards.filter((k) => k.id !== c.id))} />)}
           {cards.length === 0 && <p className="empty">Nothing saved yet 🫥<br />Add your first post!</p>}
-          <div className="card prem"><h3>Saved! Premium ✨</h3><p>Unlimited saves, shared group lists and map view. Coming soon.</p></div>
+          <div className="acts" style={{ marginBottom: 20 }}>
+            <button disabled={!list.length} onClick={copyList}>📋 Copy list</button>
+            <button disabled={!cards.length} onClick={exportJson}>⬇ Backup</button>
+            <label className="btn file">⬆ Restore<input type="file" accept="application/json,.json" onChange={importJson} /></label>
+          </div>
+          <div className="card prem"><h3>Saved! Premium ✨</h3><p>Unlimited saves and shared group lists. Coming soon.</p></div>
         </section>
       )}
     </div>
