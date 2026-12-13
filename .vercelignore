@@ -1,0 +1,4 @@
+saved-app-mobile
+node_modules
+.env
+.env.local
