@@ -580,7 +580,7 @@ async function modelList(key) {
   return [...new Set([process.env.GEMINI_MODEL, ...modelCache.slice(0, 3), "gemini-2.5-flash", "gemini-flash-latest"].filter(Boolean))];
 }
 
-async function callGemini(key, body) {
+async function callGemini(key, body, trail = []) {
   const started = Date.now();
   let last = null;
   for (const model of await modelList(key)) {
@@ -597,10 +597,12 @@ async function callGemini(key, body) {
         last = { response, raw, model };
         if (response.ok) return last;
         console.warn("Gemini", model, response.status, raw.slice(0, 200));
+        trail.push(model + " " + response.status + " " + ((raw.match(/"message":\s*"([^"]{0,90})/) || [])[1] || ""));
         if (response.status === 404) break;                           // unknown model: try the next one
         if (![429, 500, 503].includes(response.status)) return last;   // bad key or request: retrying won't help
       } catch (e) {
         console.warn("Gemini call failed", model, e.message);
+        trail.push(model + " " + e.message);
       }
       await new Promise((r) => setTimeout(r, attempt ? 1500 : 800));   // short pause, retry, then switch model
     }
@@ -756,7 +758,6 @@ async function searchOpenStreetMap(item) {
 export default async function handler(req, res) {
   const key = process.env.GEMINI_API_KEY;
 
-  // Health check
   if (req.method === "GET") {
     return res.status(200).json({
       ok: true,
@@ -858,6 +859,7 @@ export default async function handler(req, res) {
   }
 
   try {
+    const trail = [];
     const call = await callGemini(key, JSON.stringify({
       contents: [{ parts }],
       generationConfig: {
@@ -865,7 +867,7 @@ export default async function handler(req, res) {
         responseSchema: schema,
         temperature: 0.2
       }
-    }));
+    }), trail);
 
     if (!call) throw new Error("Gemini did not respond");
     const { response, raw, model } = call;
@@ -882,7 +884,7 @@ export default async function handler(req, res) {
 
       return res.status(busy ? 503 : 502).json(
         busy
-          ? { error: "Google’s AI is busy right now. Please try again in a minute.", busy: true }
+          ? { error: (/quota|billing|exceeded|RESOURCE_EXHAUSTED/i.test(raw) ? "Your Gemini quota looks used up (check Google AI Studio)." : "Google’s AI is busy right now. Please try again in a minute.") + " [" + trail.slice(-6).join(" | ") + "]", busy: true }
           : { error: `Gemini ${response.status} (${model})`, detail: raw.slice(0, 300) }
       );
     }
