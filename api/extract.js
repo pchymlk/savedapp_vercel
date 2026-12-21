@@ -1,3 +1,4 @@
+
 const API = "https://generativelanguage.googleapis.com/v1beta";
 
 const CATEGORIES = [
@@ -321,34 +322,74 @@ async function readPublicPage(url) {
 async function readTikWM(url, out) {
   const clean = url.split("?")[0];
   const id = (clean.match(/\/(?:video|photo)\/(\d+)/) || [])[1];
+
   const safe = (u) => {
     try {
       const x = new URL(u, "https://www.tikwm.com");
-      if (x.protocol !== "https:" || /^(localhost|\[|\d+\.\d+\.\d+\.\d+$)/.test(x.hostname)) return "";
+
+      if (
+        x.protocol !== "https:" ||
+        /^(localhost|\[|\d+\.\d+\.\d+\.\d+$)/.test(x.hostname)
+      ) {
+        return "";
+      }
+
       return x.href;
-    } catch { return ""; }
+    } catch {
+      return "";
+    }
   };
-  const variants = [...new Set([clean.replace("/photo/", "/video/"), clean, url])];
+
+  const variants = [
+    ...new Set([
+      clean.replace("/photo/", "/video/"),
+      clean,
+      url
+    ])
+  ];
 
   for (const [i, v] of variants.entries()) {
-    if (i) await new Promise((r) => setTimeout(r, 1100)); // the free API is rate limited
+    if (i) await new Promise((r) => setTimeout(r, 1100));
+
     try {
-      const r = await get("https://www.tikwm.com/api/?hd=1&url=" + encodeURIComponent(v), {
-        headers: { "User-Agent": UA, "Accept": "application/json" }
-      });
+      const r = await get(
+        "https://www.tikwm.com/api/?hd=1&url=" +
+        encodeURIComponent(v),
+        {
+          headers: {
+            "User-Agent": UA,
+            "Accept": "application/json"
+          }
+        }
+      );
+
       const j = await r.json().catch(() => null);
+
       if (!j || j.code !== 0 || !j.data) {
         out.extractorMsg = (j && j.msg) || "HTTP " + r.status;
         console.warn("TikWM", r.status, out.extractorMsg);
         continue;
       }
+
       const d = j.data;
-      if (id && d.id && String(d.id) !== id) continue; // wrong post, ignore
-      out.text = [d.title, d.author && d.author.unique_id ? "Creator: @" + d.author.unique_id : ""].filter(Boolean).join("\n");
-      out.imgs = (Array.isArray(d.images) ? d.images : []).map(safe).filter(Boolean).slice(0, 5);
+
+      if (id && d.id && String(d.id) !== id) continue;
+
+      out.text = [
+        d.title,
+        d.author && d.author.unique_id
+          ? "Creator: @" + d.author.unique_id
+          : ""
+      ].filter(Boolean).join("\n");
+
+      out.imgs = (
+        Array.isArray(d.images) ? d.images : []
+      ).map(safe).filter(Boolean).slice(0, 5);
+
       out.thumb = safe(d.cover) || out.thumb;
       out.extractorMsg = "";
       return;
+
     } catch (e) {
       out.extractorMsg = e.message;
       console.warn("TikWM error", e.message);
@@ -431,10 +472,15 @@ async function readLink(input) {
         }
 
         if (out.text || out.thumb) break;
+
       } catch {}
     }
 
-    if (!out.text && !out.thumb && process.env.TIKTOK_EXTRACTOR !== "off") {
+    if (
+      !out.text &&
+      !out.thumb &&
+      process.env.TIKTOK_EXTRACTOR !== "off"
+    ) {
       await readTikWM(finalUrl, out);
     }
   }
@@ -503,6 +549,7 @@ async function fetchImage(url) {
           data: buffer.toString("base64")
         }
       : null;
+
   } catch {
     return null;
   }
@@ -545,6 +592,7 @@ async function pickModel(key) {
       );
 
     cachedModel = models[0];
+
   } catch {}
 
   return cachedModel || "gemini-2.5-flash";
@@ -565,49 +613,55 @@ let lastOsmRequestAt = 0;
 const wait = ms =>
   new Promise(resolve => setTimeout(resolve, ms));
 
-// Tries several Gemini models and retries short overloads (503/429/500) before giving up
-let modelCache = [];
+// Use only the configured Gemini model.
+// Avoid switching between models when Google is overloaded.
 async function modelList(key) {
-  if (!modelCache.length) {
-    try {
-      const data = await (await fetch(`${API}/models?pageSize=200`, { headers: { "x-goog-api-key": key } })).json();
-      modelCache = (data.models || [])
-        .filter((m) => /^models\/gemini-[\d.]+-flash$/.test(m.name) && (m.supportedGenerationMethods || []).includes("generateContent"))
-        .map((m) => m.name.slice(7))
-        .sort((a, b) => parseFloat(b.slice(7)) - parseFloat(a.slice(7)));
-    } catch {}
-  }
-  return [...new Set([process.env.GEMINI_MODEL, ...modelCache.slice(0, 3), "gemini-2.5-flash", "gemini-flash-latest"].filter(Boolean))];
+  return [process.env.GEMINI_MODEL || "gemini-3.6-flash"];
 }
 
 async function callGemini(key, body, trail = []) {
-  const started = Date.now();
-  let last = null;
-  for (const model of await modelList(key)) {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      if (Date.now() - started > 38000) return last;
-      try {
-        const response = await fetch(`${API}/models/${model}:generateContent`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-          body,
-          signal: AbortSignal.timeout(25000)
-        });
-        const raw = await response.text();
-        last = { response, raw, model };
-        if (response.ok) return last;
-        console.warn("Gemini", model, response.status, raw.slice(0, 200));
-        trail.push(model + " " + response.status + " " + ((raw.match(/"message":\s*"([^"]{0,90})/) || [])[1] || ""));
-        if (response.status === 404) break;                           // unknown model: try the next one
-        if (![429, 500, 503].includes(response.status)) return last;   // bad key or request: retrying won't help
-      } catch (e) {
-        console.warn("Gemini call failed", model, e.message);
-        trail.push(model + " " + e.message);
+  const model = process.env.GEMINI_MODEL || "gemini-3.6-flash";
+
+  try {
+    const response = await fetch(
+      `${API}/models/${model}:generateContent`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": key
+        },
+        body,
+        signal: AbortSignal.timeout(20000)
       }
-      await new Promise((r) => setTimeout(r, attempt ? 1500 : 800));   // short pause, retry, then switch model
+    );
+
+    const raw = await response.text();
+
+    if (!response.ok) {
+      console.warn(
+        "Gemini",
+        model,
+        response.status,
+        raw.slice(0, 300)
+      );
+
+      trail.push(
+        model + " " + response.status + " " + raw.slice(0, 150)
+      );
     }
+
+    return { response, raw, model };
+
+  } catch (error) {
+    console.error("Gemini request failed:", error.message);
+
+    trail.push(model + " " + error.message);
+
+    throw new Error(
+      `Gemini request failed (${model}): ${error.message}`
+    );
   }
-  return last;
 }
 
 async function searchOpenStreetMap(item) {
@@ -741,6 +795,7 @@ async function searchOpenStreetMap(item) {
       osmCategory: match.category || "",
       osmAttribution: "© OpenStreetMap contributors"
     };
+
   } catch (error) {
     console.warn(
       "OpenStreetMap lookup skipped:",
@@ -849,8 +904,13 @@ export default async function handler(req, res) {
   }
 
   if (!images.length && fetched) {
-    const urls = [...(fetched.imgs || []), fetched.thumb].filter(Boolean).slice(0, 5);
-    const got = (await Promise.all(urls.map(fetchImage))).filter(Boolean);
+    const urls = [
+      ...(fetched.imgs || []),
+      fetched.thumb
+    ].filter(Boolean).slice(0, 5);
+
+    const got = (await Promise.all(urls.map(fetchImage)))
+      .filter(Boolean);
 
     for (const image of got) {
       parts.push({ inline_data: image });
@@ -860,6 +920,7 @@ export default async function handler(req, res) {
 
   try {
     const trail = [];
+
     const call = await callGemini(key, JSON.stringify({
       contents: [{ parts }],
       generationConfig: {
@@ -870,6 +931,7 @@ export default async function handler(req, res) {
     }), trail);
 
     if (!call) throw new Error("Gemini did not respond");
+
     const { response, raw, model } = call;
 
     if (!response.ok) {
@@ -884,8 +946,18 @@ export default async function handler(req, res) {
 
       return res.status(busy ? 503 : 502).json(
         busy
-          ? { error: (/quota|billing|exceeded|RESOURCE_EXHAUSTED/i.test(raw) ? "Your Gemini quota looks used up (check Google AI Studio)." : "Google’s AI is busy right now. Please try again in a minute.") + " [" + trail.slice(-6).join(" | ") + "]", busy: true }
-          : { error: `Gemini ${response.status} (${model})`, detail: raw.slice(0, 300) }
+          ? {
+              error: (
+                /quota|billing|exceeded|RESOURCE_EXHAUSTED/i.test(raw)
+                  ? "Your Gemini quota looks used up (check Google AI Studio)."
+                  : "Google’s AI is busy right now. Please try again in a minute."
+              ) + " [" + trail.slice(-6).join(" | ") + "]",
+              busy: true
+            }
+          : {
+              error: `Gemini ${response.status} (${model})`,
+              detail: raw.slice(0, 300)
+            }
       );
     }
 
