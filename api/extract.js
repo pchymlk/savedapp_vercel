@@ -565,6 +565,49 @@ let lastOsmRequestAt = 0;
 const wait = ms =>
   new Promise(resolve => setTimeout(resolve, ms));
 
+// Tries several Gemini models and retries short overloads (503/429/500) before giving up
+let modelCache = [];
+async function modelList(key) {
+  if (!modelCache.length) {
+    try {
+      const data = await (await fetch(`${API}/models?pageSize=200`, { headers: { "x-goog-api-key": key } })).json();
+      modelCache = (data.models || [])
+        .filter((m) => /^models\/gemini-[\d.]+-flash$/.test(m.name) && (m.supportedGenerationMethods || []).includes("generateContent"))
+        .map((m) => m.name.slice(7))
+        .sort((a, b) => parseFloat(b.slice(7)) - parseFloat(a.slice(7)));
+    } catch {}
+  }
+  return [...new Set([process.env.GEMINI_MODEL, ...modelCache.slice(0, 3), "gemini-2.5-flash", "gemini-flash-latest"].filter(Boolean))];
+}
+
+async function callGemini(key, body) {
+  const started = Date.now();
+  let last = null;
+  for (const model of await modelList(key)) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (Date.now() - started > 38000) return last;
+      try {
+        const response = await fetch(`${API}/models/${model}:generateContent`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+          body,
+          signal: AbortSignal.timeout(25000)
+        });
+        const raw = await response.text();
+        last = { response, raw, model };
+        if (response.ok) return last;
+        console.warn("Gemini", model, response.status, raw.slice(0, 200));
+        if (response.status === 404) break;                           // unknown model: try the next one
+        if (![429, 500, 503].includes(response.status)) return last;   // bad key or request: retrying won't help
+      } catch (e) {
+        console.warn("Gemini call failed", model, e.message);
+      }
+      await new Promise((r) => setTimeout(r, attempt ? 1500 : 800));   // short pause, retry, then switch model
+    }
+  }
+  return last;
+}
+
 async function searchOpenStreetMap(item) {
   if (
     item.contentType !== "place" ||
@@ -815,28 +858,17 @@ export default async function handler(req, res) {
   }
 
   try {
-    const model = await pickModel(key);
-
-    const response = await fetch(
-      `${API}/models/${model}:generateContent`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": key
-        },
-        body: JSON.stringify({
-          contents: [{ parts }],
-          generationConfig: {
-            responseMimeType: "application/json",
-            responseSchema: schema,
-            temperature: 0.2
-          }
-        })
+    const call = await callGemini(key, JSON.stringify({
+      contents: [{ parts }],
+      generationConfig: {
+        responseMimeType: "application/json",
+        responseSchema: schema,
+        temperature: 0.2
       }
-    );
+    }));
 
-    const raw = await response.text();
+    if (!call) throw new Error("Gemini did not respond");
+    const { response, raw, model } = call;
 
     if (!response.ok) {
       console.error(
@@ -846,10 +878,13 @@ export default async function handler(req, res) {
         raw.slice(0, 500)
       );
 
-      return res.status(502).json({
-        error: `Gemini ${response.status} (${model})`,
-        detail: raw.slice(0, 300)
-      });
+      const busy = [429, 500, 503].includes(response.status);
+
+      return res.status(busy ? 503 : 502).json(
+        busy
+          ? { error: "Google’s AI is busy right now. Please try again in a minute.", busy: true }
+          : { error: `Gemini ${response.status} (${model})`, detail: raw.slice(0, 300) }
+      );
     }
 
     const result = JSON.parse(raw);
