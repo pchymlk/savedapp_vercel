@@ -611,91 +611,111 @@ const wait = ms =>
 // -------------------------------------
 
 async function callGemini(key, body, trail = []) {
-  const model = process.env.GEMINI_MODEL || "gemini-3.6-flash";
+  // Configure additional model IDs in Vercel with:
+  // GEMINI_FALLBACK_MODELS=gemini-2.5-flash,another-supported-model
+  const primary = process.env.GEMINI_MODEL || "gemini-3.6-flash";
+  const configuredFallbacks = (process.env.GEMINI_FALLBACK_MODELS || "gemini-2.5-flash")
+    .split(",")
+    .map(model => model.trim())
+    .filter(Boolean);
+  const models = [...new Set([primary, ...configuredFallbacks])].slice(0, 2);
+  const retryableStatuses = [429, 500, 502, 503, 504];
 
-  try {
-    const response = await fetch(
-      `${API}/models/${model}:generateContent`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": key
-        },
-        body,
-        signal: AbortSignal.timeout(14000)
+  for (let modelIndex = 0; modelIndex < models.length; modelIndex++) {
+    const model = models[modelIndex];
+    const maxAttempts = modelIndex === 0 ? 2 : 1;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        const response = await fetch(
+          `${API}/models/${model}:generateContent`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": key
+            },
+            body,
+            signal: AbortSignal.timeout(9000)
+          }
+        );
+
+        const raw = await response.text();
+
+        if (response.ok) {
+          console.log(`Saved! Gemini succeeded with ${model}`);
+          return { response, raw, model };
+        }
+
+        console.warn(`Gemini ${model}`, response.status, raw.slice(0, 250));
+        trail.push(`Gemini ${model} ${response.status}: ${raw.slice(0, 100)}`);
+
+        if (!retryableStatuses.includes(response.status)) {
+          return { response, raw, model };
+        }
+
+        if (attempt + 1 < maxAttempts) {
+          const delay = 700 + Math.floor(Math.random() * 600);
+          console.log(`Gemini ${model} transient error; retrying in ${delay}ms`);
+          await wait(delay);
+          continue;
+        }
+
+        break;
+
+      } catch (error) {
+        console.warn(`Gemini ${model} request failed:`, error.message);
+        trail.push(`Gemini ${model} timeout/error: ${error.message}`);
+        break;
       }
-    );
-
-    const raw = await response.text();
-
-    if (!response.ok) {
-      console.warn("Gemini", model, response.status, raw.slice(0, 300));
-      trail.push(`Gemini ${response.status}: ${raw.slice(0, 120)}`);
     }
-
-    return { response, raw, model };
-
-  } catch (error) {
-    console.warn("Gemini request failed:", error.message);
-    trail.push(`Gemini timeout/error: ${error.message}`);
-    return null;
   }
+
+  return null;
 }
 
-// -------------------------------------
-// OpenRouter retry helper
-// -------------------------------------
-
 async function callOpenRouter(apiKey, parts, trail = []) {
-  const makeContent = (sourceParts) =>
-    sourceParts.map(part => {
-      if (typeof part.text === "string") {
-        return {
-          type: "text",
-          text: part.text
-        };
-      }
+  const makeContent = sourceParts => sourceParts.map(part => {
+    if (typeof part.text === "string") {
+      return { type: "text", text: part.text };
+    }
 
-      if (part.inline_data?.data && part.inline_data?.mime_type) {
-        return {
-          type: "image_url",
-          image_url: {
-            url: `data:${part.inline_data.mime_type};base64,${part.inline_data.data}`
-          }
-        };
-      }
+    if (part.inline_data?.data && part.inline_data?.mime_type) {
+      return {
+        type: "image_url",
+        image_url: {
+          url: `data:${part.inline_data.mime_type};base64,${part.inline_data.data}`
+        }
+      };
+    }
 
-      return null;
-    }).filter(Boolean);
+    return null;
+  }).filter(Boolean);
 
   const hasImages = parts.some(part => !!part.inline_data);
 
   const attempts = [
-    { content: makeContent(parts), label: "text and images" }
+    {
+      content: makeContent(parts),
+      label: hasImages ? "text and images" : "text"
+    }
   ];
 
-  if (hasImages) {
-    attempts.push({
-      content: makeContent(
-        parts.filter(part => typeof part.text === "string")
-      ),
-      label: "text only"
-    });
-  } else {
-    attempts.push({
-      content: makeContent(parts),
-      label: "text retry"
-    });
-  }
+  attempts.push({
+    content: makeContent(hasImages
+      ? parts.filter(part => typeof part.text === "string")
+      : parts),
+    label: hasImages ? "text only" : "text retry"
+  });
 
   for (let i = 0; i < attempts.length; i++) {
     const attempt = attempts[i];
 
     try {
       if (i > 0) {
-        console.log(`OpenRouter retry: ${attempt.label}`);
-        await wait(1200);
+        const delay = 600 + Math.floor(Math.random() * 700);
+        console.log(`OpenRouter retry: ${attempt.label} after ${delay}ms`);
+        await wait(delay);
       }
 
       const response = await fetch(
@@ -709,47 +729,29 @@ async function callOpenRouter(apiKey, parts, trail = []) {
           },
           body: JSON.stringify({
             model: "openrouter/free",
-            messages: [
-              {
-                role: "user",
-                content: attempt.content
-              }
-            ],
-            response_format: {
-              type: "json_object"
-            },
+            messages: [{ role: "user", content: attempt.content }],
+            response_format: { type: "json_object" },
             temperature: 0.2,
             max_tokens: 7000
           }),
-          signal: AbortSignal.timeout(18000)
+          signal: AbortSignal.timeout(10000)
         }
       );
 
       const raw = await response.text();
 
       if (!response.ok) {
-        console.warn(
-          `OpenRouter ${attempt.label}`,
-          response.status,
-          raw.slice(0, 300)
-        );
-
-        trail.push(
-          `OpenRouter ${attempt.label} ${response.status}: ${raw.slice(0, 120)}`
-        );
+        console.warn(`OpenRouter ${attempt.label}`, response.status, raw.slice(0, 250));
+        trail.push(`OpenRouter ${attempt.label} ${response.status}: ${raw.slice(0, 100)}`);
 
         if (
           i < attempts.length - 1 &&
-          [500, 502, 503].includes(response.status)
+          [408, 429, 500, 502, 503, 504].includes(response.status)
         ) {
           continue;
         }
 
-        return {
-          response,
-          raw,
-          model: "OpenRouter free backup"
-        };
+        return { response, raw, model: "OpenRouter free backup" };
       }
 
       const data = JSON.parse(raw);
@@ -767,47 +769,30 @@ async function callOpenRouter(apiKey, parts, trail = []) {
 
       const normalized = {
         candidates: [
-          {
-            content: {
-              parts: [
-                { text: outputText }
-              ]
-            }
-          }
+          { content: { parts: [{ text: outputText }] } }
         ]
       };
 
       console.log(
-        "Saved! used OpenRouter backup:",
-        data.model || "openrouter/free",
-        `(${attempt.label})`
+        `Saved! OpenRouter succeeded with ${data.model || "openrouter/free"} (${attempt.label})`
       );
 
       return {
-        response: {
-          ok: true,
-          status: 200
-        },
+        response: { ok: true, status: 200 },
         raw: JSON.stringify(normalized),
         model: `OpenRouter (${data.model || "free model"})`
       };
 
     } catch (error) {
-      console.warn("OpenRouter request failed:", error.message);
-      trail.push(`OpenRouter error: ${error.message}`);
+      console.warn(`OpenRouter ${attempt.label} request failed:`, error.message);
+      trail.push(`OpenRouter ${attempt.label} timeout/error: ${error.message}`);
 
-      if (i === attempts.length - 1) {
-        return null;
-      }
+      if (i === attempts.length - 1) return null;
     }
   }
 
   return null;
 }
-
-// -------------------------------------
-// OpenStreetMap place enrichment
-// -------------------------------------
 
 async function searchOpenStreetMap(item) {
   if (
@@ -984,7 +969,7 @@ export default async function handler(req, res) {
   const text = clean(body.text, 8000);
 
   const images = Array.isArray(body.images)
-    ? body.images.slice(0, 8)
+    ? body.images.slice(0, 4)
     : [];
 
   if (!text && !images.length) {
@@ -1052,7 +1037,7 @@ export default async function handler(req, res) {
     const urls = [
       ...(fetched.imgs || []),
       fetched.thumb
-    ].filter(Boolean).slice(0, 5);
+    ].filter(Boolean).slice(0, 3);
 
     const got = (await Promise.all(urls.map(fetchImage)))
       .filter(Boolean);
