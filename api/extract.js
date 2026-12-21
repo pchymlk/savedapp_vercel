@@ -316,6 +316,46 @@ async function readPublicPage(url) {
   return { text: "", thumb: "" };
 }
 
+// Unofficial third-party TikTok reader (tikwm.com). Used only when TikTok's own oEmbed gives nothing.
+// It can break or hit rate limits at any time; set TIKTOK_EXTRACTOR=off in Vercel to disable it.
+async function readTikWM(url, out) {
+  const clean = url.split("?")[0];
+  const id = (clean.match(/\/(?:video|photo)\/(\d+)/) || [])[1];
+  const safe = (u) => {
+    try {
+      const x = new URL(u, "https://www.tikwm.com");
+      if (x.protocol !== "https:" || /^(localhost|\[|\d+\.\d+\.\d+\.\d+$)/.test(x.hostname)) return "";
+      return x.href;
+    } catch { return ""; }
+  };
+  const variants = [...new Set([clean.replace("/photo/", "/video/"), clean, url])];
+
+  for (const [i, v] of variants.entries()) {
+    if (i) await new Promise((r) => setTimeout(r, 1100)); // the free API is rate limited
+    try {
+      const r = await get("https://www.tikwm.com/api/?hd=1&url=" + encodeURIComponent(v), {
+        headers: { "User-Agent": UA, "Accept": "application/json" }
+      });
+      const j = await r.json().catch(() => null);
+      if (!j || j.code !== 0 || !j.data) {
+        out.extractorMsg = (j && j.msg) || "HTTP " + r.status;
+        console.warn("TikWM", r.status, out.extractorMsg);
+        continue;
+      }
+      const d = j.data;
+      if (id && d.id && String(d.id) !== id) continue; // wrong post, ignore
+      out.text = [d.title, d.author && d.author.unique_id ? "Creator: @" + d.author.unique_id : ""].filter(Boolean).join("\n");
+      out.imgs = (Array.isArray(d.images) ? d.images : []).map(safe).filter(Boolean).slice(0, 5);
+      out.thumb = safe(d.cover) || out.thumb;
+      out.extractorMsg = "";
+      return;
+    } catch (e) {
+      out.extractorMsg = e.message;
+      console.warn("TikWM error", e.message);
+    }
+  }
+}
+
 async function readLink(input) {
   let parsed;
 
@@ -342,6 +382,7 @@ async function readLink(input) {
   const out = {
     text: "",
     thumb: "",
+    imgs: [],
     kind: isTikTok
       ? "tiktok"
       : isInstagram
@@ -392,6 +433,10 @@ async function readLink(input) {
         if (out.text || out.thumb) break;
       } catch {}
     }
+
+    if (!out.text && !out.thumb && process.env.TIKTOK_EXTRACTOR !== "off") {
+      await readTikWM(finalUrl, out);
+    }
   }
 
   // Instagram
@@ -434,7 +479,7 @@ async function readLink(input) {
   out.thumb ||= page.thumb;
   out.text = out.text.trim();
 
-  return out.text || out.thumb
+  return out.text || out.thumb || out.imgs.length
     ? out
     : { ...out, inaccessible: true };
 }
@@ -716,12 +761,14 @@ export default async function handler(req, res) {
   if (
     !images.length &&
     !ownText &&
-    (!fetched || (!fetched.text && !fetched.thumb))
+    (!fetched || (!fetched.text && !fetched.thumb && !(fetched.imgs && fetched.imgs.length)))
   ) {
     return res.status(200).json({
       items: [],
       message:
-        "This social post did not expose readable public content. Paste the caption or upload screenshots/video frames. Private posts and login-only content cannot be read from a link alone.",
+        fetched?.extractorMsg && /limit|frequen|too many|busy/i.test(fetched.extractorMsg)
+          ? "The TikTok link reader is busy or has hit its limit. Try again in a minute, or paste the caption / add screenshots."
+          : "This social post did not expose readable public content. Paste the caption or upload screenshots/video frames. Private posts and login-only content cannot be read from a link alone.",
       linkStatus: fetched?.kind || "unsupported"
     });
   }
@@ -757,10 +804,11 @@ export default async function handler(req, res) {
     }
   }
 
-  if (!images.length && fetched?.thumb) {
-    const image = await fetchImage(fetched.thumb);
+  if (!images.length && fetched) {
+    const urls = [...(fetched.imgs || []), fetched.thumb].filter(Boolean).slice(0, 5);
+    const got = (await Promise.all(urls.map(fetchImage))).filter(Boolean);
 
-    if (image) {
+    for (const image of got) {
       parts.push({ inline_data: image });
       imageCount++;
     }
@@ -982,7 +1030,7 @@ export default async function handler(req, res) {
       },
 
       note:
-        fetched?.kind === "tiktok" && !images.length
+        fetched?.kind === "tiktok" && !images.length && !(fetched.imgs && fetched.imgs.length > 1)
           ? "TikTok link metadata may not include the full caption, carousel slides or video scenes. Add screenshots or upload the video for more complete results."
           : !images.length && fetched?.kind === "instagram"
             ? "Instagram only shares content exposed by its public embed. For full captions, carousel slides or Reel scenes, add screenshots or upload the video."
