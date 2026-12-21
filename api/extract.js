@@ -643,114 +643,171 @@ async function callGemini(key, body, trail = []) {
   }
 }
 
+// -------------------------------------
+// OpenRouter retry helper
+// -------------------------------------
+
 async function callOpenRouter(apiKey, parts, trail = []) {
-  const content = parts.map(part => {
-    if (typeof part.text === "string") {
-      return {
-        type: "text",
-        text: part.text
-      };
-    }
-
-    if (part.inline_data?.data && part.inline_data?.mime_type) {
-      return {
-        type: "image_url",
-        image_url: {
-          url: `data:${part.inline_data.mime_type};base64,${part.inline_data.data}`
-        }
-      };
-    }
-
-    return null;
-  }).filter(Boolean);
-
-  try {
-    const response = await fetch(
-      "https://openrouter.ai/api/v1/chat/completions",
-      {
-        method: "POST",
-        headers: {
-          "Authorization": `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-          "X-Title": "Saved!"
-        },
-        body: JSON.stringify({
-          model: "openrouter/free",
-          messages: [
-            {
-              role: "user",
-              content
-            }
-          ],
-          response_format: {
-            type: "json_object"
-          },
-          temperature: 0.2,
-          max_tokens: 7000
-        }),
-        signal: AbortSignal.timeout(18000)
+  const makeContent = (sourceParts) =>
+    sourceParts.map(part => {
+      if (typeof part.text === "string") {
+        return {
+          type: "text",
+          text: part.text
+        };
       }
-    );
 
-    const raw = await response.text();
+      if (part.inline_data?.data && part.inline_data?.mime_type) {
+        return {
+          type: "image_url",
+          image_url: {
+            url: `data:${part.inline_data.mime_type};base64,${part.inline_data.data}`
+          }
+        };
+      }
 
-    if (!response.ok) {
-      console.warn("OpenRouter", response.status, raw.slice(0, 300));
-      trail.push(`OpenRouter ${response.status}: ${raw.slice(0, 120)}`);
+      return null;
+    }).filter(Boolean);
+
+  const hasImages = parts.some(part => !!part.inline_data);
+
+  const attempts = [
+    { content: makeContent(parts), label: "text and images" }
+  ];
+
+  if (hasImages) {
+    attempts.push({
+      content: makeContent(
+        parts.filter(part => typeof part.text === "string")
+      ),
+      label: "text only"
+    });
+  } else {
+    attempts.push({
+      content: makeContent(parts),
+      label: "text retry"
+    });
+  }
+
+  for (let i = 0; i < attempts.length; i++) {
+    const attempt = attempts[i];
+
+    try {
+      if (i > 0) {
+        console.log(`OpenRouter retry: ${attempt.label}`);
+        await wait(1200);
+      }
+
+      const response = await fetch(
+        "https://openrouter.ai/api/v1/chat/completions",
+        {
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+            "X-Title": "Saved!"
+          },
+          body: JSON.stringify({
+            model: "openrouter/free",
+            messages: [
+              {
+                role: "user",
+                content: attempt.content
+              }
+            ],
+            response_format: {
+              type: "json_object"
+            },
+            temperature: 0.2,
+            max_tokens: 7000
+          }),
+          signal: AbortSignal.timeout(18000)
+        }
+      );
+
+      const raw = await response.text();
+
+      if (!response.ok) {
+        console.warn(
+          `OpenRouter ${attempt.label}`,
+          response.status,
+          raw.slice(0, 300)
+        );
+
+        trail.push(
+          `OpenRouter ${attempt.label} ${response.status}: ${raw.slice(0, 120)}`
+        );
+
+        if (
+          i < attempts.length - 1 &&
+          [500, 502, 503].includes(response.status)
+        ) {
+          continue;
+        }
+
+        return {
+          response,
+          raw,
+          model: "OpenRouter free backup"
+        };
+      }
+
+      const data = JSON.parse(raw);
+      const output = data.choices?.[0]?.message?.content;
+
+      const outputText = typeof output === "string"
+        ? output
+        : Array.isArray(output)
+          ? output.map(part => part.text || "").join("")
+          : "";
+
+      if (!outputText.trim()) {
+        throw new Error("OpenRouter returned an empty response");
+      }
+
+      const normalized = {
+        candidates: [
+          {
+            content: {
+              parts: [
+                { text: outputText }
+              ]
+            }
+          }
+        ]
+      };
+
+      console.log(
+        "Saved! used OpenRouter backup:",
+        data.model || "openrouter/free",
+        `(${attempt.label})`
+      );
 
       return {
-        response,
-        raw,
-        model: "OpenRouter free backup"
+        response: {
+          ok: true,
+          status: 200
+        },
+        raw: JSON.stringify(normalized),
+        model: `OpenRouter (${data.model || "free model"})`
       };
+
+    } catch (error) {
+      console.warn("OpenRouter request failed:", error.message);
+      trail.push(`OpenRouter error: ${error.message}`);
+
+      if (i === attempts.length - 1) {
+        return null;
+      }
     }
-
-    const data = JSON.parse(raw);
-    const output = data.choices?.[0]?.message?.content;
-
-    const outputText = typeof output === "string"
-      ? output
-      : Array.isArray(output)
-        ? output.map(part => part.text || "").join("")
-        : "";
-
-    if (!outputText.trim()) {
-      throw new Error("OpenRouter returned an empty response");
-    }
-
-    // Match Gemini's response shape so the existing parser can be reused.
-    const normalized = {
-      candidates: [
-        {
-          content: {
-            parts: [
-              { text: outputText }
-            ]
-          }
-        }
-      ]
-    };
-
-    console.log(
-      "Saved! used OpenRouter backup:",
-      data.model || "openrouter/free"
-    );
-
-    return {
-      response: {
-        ok: true,
-        status: 200
-      },
-      raw: JSON.stringify(normalized),
-      model: `OpenRouter (${data.model || "free model"})`
-    };
-
-  } catch (error) {
-    console.warn("OpenRouter request failed:", error.message);
-    trail.push(`OpenRouter error: ${error.message}`);
-    return null;
   }
+
+  return null;
 }
+
+// -------------------------------------
+// OpenStreetMap place enrichment
+// -------------------------------------
 
 async function searchOpenStreetMap(item) {
   if (
