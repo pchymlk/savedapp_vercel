@@ -63,10 +63,7 @@ const schema = {
         type: "OBJECT",
         properties: {
           name: S,
-          category: {
-            type: "STRING",
-            enum: CATEGORIES
-          },
+          category: { type: "STRING", enum: CATEGORIES },
           contentType: {
             type: "STRING",
             enum: [
@@ -317,11 +314,10 @@ async function readPublicPage(url) {
   return { text: "", thumb: "" };
 }
 
-// Unofficial third-party TikTok reader (tikwm.com). Used only when TikTok's own oEmbed gives nothing.
-// It can break or hit rate limits at any time; set TIKTOK_EXTRACTOR=off in Vercel to disable it.
+// TikTok fallback reader
 async function readTikWM(url, out) {
-  const clean = url.split("?")[0];
-  const id = (clean.match(/\/(?:video|photo)\/(\d+)/) || [])[1];
+  const cleanUrl = url.split("?")[0];
+  const id = (cleanUrl.match(/\/(?:video|photo)\/(\d+)/) || [])[1];
 
   const safe = (u) => {
     try {
@@ -342,14 +338,14 @@ async function readTikWM(url, out) {
 
   const variants = [
     ...new Set([
-      clean.replace("/photo/", "/video/"),
-      clean,
+      cleanUrl.replace("/photo/", "/video/"),
+      cleanUrl,
       url
     ])
   ];
 
   for (const [i, v] of variants.entries()) {
-    if (i) await new Promise((r) => setTimeout(r, 1100));
+    if (i) await new Promise(r => setTimeout(r, 1100));
 
     try {
       const r = await get(
@@ -432,7 +428,6 @@ async function readLink(input) {
     finalUrl
   };
 
-  // TikTok
   if (isTikTok) {
     const cleanUrl = finalUrl.split("?")[0];
     const candidates = [cleanUrl];
@@ -485,7 +480,6 @@ async function readLink(input) {
     }
   }
 
-  // Instagram
   if (isInstagram) {
     try {
       const endpoint =
@@ -515,7 +509,6 @@ async function readLink(input) {
     } catch {}
   }
 
-  // Public page fallback
   const page = await readPublicPage(finalUrl);
 
   if (page.text && page.text.length > out.text.length) {
@@ -613,11 +606,9 @@ let lastOsmRequestAt = 0;
 const wait = ms =>
   new Promise(resolve => setTimeout(resolve, ms));
 
-// Use only the configured Gemini model.
-// Avoid switching between models when Google is overloaded.
-async function modelList(key) {
-  return [process.env.GEMINI_MODEL || "gemini-3.6-flash"];
-}
+// -------------------------------------
+// AI providers: Gemini primary, OpenRouter free backup
+// -------------------------------------
 
 async function callGemini(key, body, trail = []) {
   const model = process.env.GEMINI_MODEL || "gemini-3.6-flash";
@@ -632,35 +623,132 @@ async function callGemini(key, body, trail = []) {
           "x-goog-api-key": key
         },
         body,
-        signal: AbortSignal.timeout(20000)
+        signal: AbortSignal.timeout(14000)
       }
     );
 
     const raw = await response.text();
 
     if (!response.ok) {
-      console.warn(
-        "Gemini",
-        model,
-        response.status,
-        raw.slice(0, 300)
-      );
-
-      trail.push(
-        model + " " + response.status + " " + raw.slice(0, 150)
-      );
+      console.warn("Gemini", model, response.status, raw.slice(0, 300));
+      trail.push(`Gemini ${response.status}: ${raw.slice(0, 120)}`);
     }
 
     return { response, raw, model };
 
   } catch (error) {
-    console.error("Gemini request failed:", error.message);
+    console.warn("Gemini request failed:", error.message);
+    trail.push(`Gemini timeout/error: ${error.message}`);
+    return null;
+  }
+}
 
-    trail.push(model + " " + error.message);
+async function callOpenRouter(apiKey, parts, trail = []) {
+  const content = parts.map(part => {
+    if (typeof part.text === "string") {
+      return {
+        type: "text",
+        text: part.text
+      };
+    }
 
-    throw new Error(
-      `Gemini request failed (${model}): ${error.message}`
+    if (part.inline_data?.data && part.inline_data?.mime_type) {
+      return {
+        type: "image_url",
+        image_url: {
+          url: `data:${part.inline_data.mime_type};base64,${part.inline_data.data}`
+        }
+      };
+    }
+
+    return null;
+  }).filter(Boolean);
+
+  try {
+    const response = await fetch(
+      "https://openrouter.ai/api/v1/chat/completions",
+      {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+          "X-Title": "Saved!"
+        },
+        body: JSON.stringify({
+          model: "openrouter/free",
+          messages: [
+            {
+              role: "user",
+              content
+            }
+          ],
+          response_format: {
+            type: "json_object"
+          },
+          temperature: 0.2,
+          max_tokens: 7000
+        }),
+        signal: AbortSignal.timeout(18000)
+      }
     );
+
+    const raw = await response.text();
+
+    if (!response.ok) {
+      console.warn("OpenRouter", response.status, raw.slice(0, 300));
+      trail.push(`OpenRouter ${response.status}: ${raw.slice(0, 120)}`);
+
+      return {
+        response,
+        raw,
+        model: "OpenRouter free backup"
+      };
+    }
+
+    const data = JSON.parse(raw);
+    const output = data.choices?.[0]?.message?.content;
+
+    const outputText = typeof output === "string"
+      ? output
+      : Array.isArray(output)
+        ? output.map(part => part.text || "").join("")
+        : "";
+
+    if (!outputText.trim()) {
+      throw new Error("OpenRouter returned an empty response");
+    }
+
+    // Match Gemini's response shape so the existing parser can be reused.
+    const normalized = {
+      candidates: [
+        {
+          content: {
+            parts: [
+              { text: outputText }
+            ]
+          }
+        }
+      ]
+    };
+
+    console.log(
+      "Saved! used OpenRouter backup:",
+      data.model || "openrouter/free"
+    );
+
+    return {
+      response: {
+        ok: true,
+        status: 200
+      },
+      raw: JSON.stringify(normalized),
+      model: `OpenRouter (${data.model || "free model"})`
+    };
+
+  } catch (error) {
+    console.warn("OpenRouter request failed:", error.message);
+    trail.push(`OpenRouter error: ${error.message}`);
+    return null;
   }
 }
 
@@ -673,7 +761,6 @@ async function searchOpenStreetMap(item) {
   }
 
   try {
-    // Basic request pacing for a small beta.
     const elapsed = Date.now() - lastOsmRequestAt;
 
     if (elapsed < 1100) {
@@ -739,7 +826,6 @@ async function searchOpenStreetMap(item) {
       );
     });
 
-    // Do not attach details from a different business.
     if (!match) return item;
 
     const tags = match.extratags || {};
@@ -817,6 +903,7 @@ export default async function handler(req, res) {
     return res.status(200).json({
       ok: true,
       hasKey: !!key,
+      hasOpenRouterKey: !!process.env.OPENROUTER_API_KEY,
       model: key ? await pickModel(key) : null,
       placeLookup: "OpenStreetMap"
     });
@@ -828,10 +915,11 @@ export default async function handler(req, res) {
     });
   }
 
-  if (!key) {
+  const openRouterKey = process.env.OPENROUTER_API_KEY;
+
+  if (!key && !openRouterKey) {
     return res.status(500).json({
-      error:
-        "Missing GEMINI_API_KEY. Add it in Vercel Environment Variables and redeploy."
+      error: "Add GEMINI_API_KEY or OPENROUTER_API_KEY in Vercel Environment Variables and redeploy."
     });
   }
 
@@ -921,44 +1009,65 @@ export default async function handler(req, res) {
   try {
     const trail = [];
 
-    const call = await callGemini(key, JSON.stringify({
+    const geminiBody = JSON.stringify({
       contents: [{ parts }],
       generationConfig: {
         responseMimeType: "application/json",
         responseSchema: schema,
         temperature: 0.2
       }
-    }), trail);
+    });
 
-    if (!call) throw new Error("Gemini did not respond");
+    let call = key
+      ? await callGemini(key, geminiBody, trail)
+      : null;
+
+    const useBackup =
+      !call ||
+      (
+        !call.response.ok &&
+        [429, 500, 503].includes(call.response.status)
+      );
+
+    if (useBackup && openRouterKey) {
+      console.log(
+        "Gemini unavailable; trying OpenRouter free backup."
+      );
+
+      call = await callOpenRouter(
+        openRouterKey,
+        parts,
+        trail
+      );
+    }
+
+    if (!call) {
+      return res.status(503).json({
+        error: "Both AI providers are temporarily unavailable. Please try again.",
+        busy: true,
+        detail: trail.join(" | ").slice(0, 500)
+      });
+    }
 
     const { response, raw, model } = call;
 
     if (!response.ok) {
       console.error(
-        "Gemini error",
+        "AI provider error",
         model,
         response.status,
         raw.slice(0, 500)
       );
 
-      const busy = [429, 500, 503].includes(response.status);
+      const busy = [
+        401, 402, 403, 404, 429, 500, 502, 503
+      ].includes(response.status);
 
-      return res.status(busy ? 503 : 502).json(
-        busy
-          ? {
-              error: (
-                /quota|billing|exceeded|RESOURCE_EXHAUSTED/i.test(raw)
-                  ? "Your Gemini quota looks used up (check Google AI Studio)."
-                  : "Google’s AI is busy right now. Please try again in a minute."
-              ) + " [" + trail.slice(-6).join(" | ") + "]",
-              busy: true
-            }
-          : {
-              error: `Gemini ${response.status} (${model})`,
-              detail: raw.slice(0, 300)
-            }
-      );
+      return res.status(busy ? 503 : 502).json({
+        error: "Gemini and the OpenRouter free backup could not process this request.",
+        busy,
+        detail: `${model} ${response.status}: ${raw.slice(0, 250)} | ${trail.join(" | ")}`.slice(0, 700)
+      });
     }
 
     const result = JSON.parse(raw);
@@ -1083,7 +1192,6 @@ export default async function handler(req, res) {
           evidence: clean(item.evidence, 300),
           sourceUrl: fetched?.finalUrl || link || "",
 
-          // These are filled only when OSM provides them.
           rating: null,
           ratingCount: null,
           priceLevel: "",
@@ -1108,7 +1216,6 @@ export default async function handler(req, res) {
       });
 
     // Look up up to three places sequentially.
-    // This is intended for a small beta, not high traffic.
     let lookedUp = 0;
     const enrichedItems = [];
 
