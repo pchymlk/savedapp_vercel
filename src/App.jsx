@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { supabase } from "./supabase";
 
 const KEY = "saved:v1", FREE = 20;
 const COL = { Cafe: "#ffd24d", Restaurant: "#ff8ac0", "Street food": "#ffb36b", Dessert: "#f3a6ff", Bar: "#9bd8ff", Attraction: "#b9f3c0", Hotel: "#c9c6ff", Shopping: "#ffe29a", Study: "#b7e4ff", Recipe: "#ffcf9e", Travel: "#c8f7dc", Fashion: "#ffc2e2", Fitness: "#d6ffa8", Idea: "#fff0a6", Other: "#e3e3e3" };
@@ -137,8 +138,155 @@ export default function App() {
   const [sort, setSort] = useState("new");
   const [filt, setFilt] = useState("all");
   const [pos, setPos] = useState(null);
+  const [session, setSession] = useState(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [cloudUserId, setCloudUserId] = useState(null);
+  const [showAuth, setShowAuth] = useState(false);
+  const [authMode, setAuthMode] = useState("login");
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState("");
 
-  useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify(cards)); } catch {} }, [cards]);
+  // Restore the current Supabase session and listen for sign-in/sign-out events.
+  useEffect(() => {
+    let alive = true;
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (!alive) return;
+      if (error) setAuthError(error.message);
+      setSession(data?.session || null);
+      setAuthReady(true);
+    });
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession || null);
+      setAuthReady(true);
+      setAuthError("");
+    });
+    return () => {
+      alive = false;
+      listener?.subscription?.unsubscribe();
+    };
+  }, []);
+
+  // Load cloud cards on sign-in. Guest cards are merged only if they have not
+  // already been migrated for this account, so deleted guest cards do not reappear.
+  useEffect(() => {
+    if (!authReady) return;
+    if (!session?.user?.id) {
+      setCloudUserId(null);
+      setCards(load());
+      return;
+    }
+    let cancelled = false;
+    const userId = session.user.id;
+    async function loadCloudCards() {
+      setCloudUserId(null);
+      const { data, error } = await supabase
+        .from("saved_items")
+        .select("id, data")
+        .eq("user_id", userId);
+      if (cancelled) return;
+      if (error) {
+        setMsg("Couldn’t load your cloud saves: " + error.message);
+        return;
+      }
+
+      const migrationKey = "saved:migrated:" + userId;
+      let migratedIds = [];
+      try { migratedIds = JSON.parse(localStorage.getItem(migrationKey) || "[]"); } catch {}
+      const migrated = new Set(migratedIds);
+      const newGuestCards = load().filter((card) => card?.id && !migrated.has(card.id));
+      const cloudCards = (data || []).map((row) => row.data).filter((card) => card && card.id);
+      const byId = new Map();
+      newGuestCards.forEach((card) => byId.set(card.id, card));
+      cloudCards.forEach((card) => byId.set(card.id, card));
+      const merged = [...byId.values()];
+
+      if (newGuestCards.length) {
+        const rows = newGuestCards.map((card) => ({ id: card.id, user_id: userId, data: card }));
+        const { error: migrationError } = await supabase.from("saved_items").upsert(rows, { onConflict: "id" });
+        if (cancelled) return;
+        if (migrationError) {
+          setMsg("Your guest saves couldn’t be moved to your account: " + migrationError.message);
+          return;
+        }
+        try { localStorage.setItem(migrationKey, JSON.stringify([...migratedIds, ...newGuestCards.map((card) => card.id)])); } catch {}
+      }
+      if (cancelled) return;
+      setCards(merged);
+      setCloudUserId(userId);
+      setMsg("Your saves are synced to your account ☁️");
+    }
+    loadCloudCards();
+    return () => { cancelled = true; };
+  }, [authReady, session?.user?.id]);
+
+  // Guest mode keeps using saved:v1. Signed-in cards are cached per account
+  // and synced to Supabase; the cloud is never overwritten before it has loaded.
+  useEffect(() => {
+    if (!authReady) return;
+    if (!session?.user?.id) {
+      try { localStorage.setItem(KEY, JSON.stringify(cards)); } catch {}
+      return;
+    }
+    if (cloudUserId !== session.user.id) return;
+    const userId = session.user.id;
+    try { localStorage.setItem("saved:v1:user:" + userId, JSON.stringify(cards)); } catch {}
+    let cancelled = false;
+    async function syncCloudCards() {
+      if (cards.length) {
+        const rows = cards.map((card) => ({ id: card.id, user_id: userId, data: card }));
+        const { error } = await supabase.from("saved_items").upsert(rows, { onConflict: "id" });
+        if (error && !cancelled) setMsg("Cloud sync issue: " + error.message);
+      }
+      const { data, error: listError } = await supabase.from("saved_items").select("id").eq("user_id", userId);
+      if (cancelled || listError || !data) return;
+      const keep = new Set(cards.map((card) => card.id));
+      const removeIds = data.map((row) => row.id).filter((id) => !keep.has(id));
+      if (removeIds.length) {
+        const { error: deleteError } = await supabase.from("saved_items").delete().eq("user_id", userId).in("id", removeIds);
+        if (deleteError && !cancelled) setMsg("Cloud sync issue: " + deleteError.message);
+      }
+    }
+    syncCloudCards();
+    return () => { cancelled = true; };
+  }, [cards, authReady, session?.user?.id, cloudUserId]);
+
+  async function submitEmailAuth(e) {
+    e.preventDefault();
+    setAuthBusy(true);
+    setAuthError("");
+    try {
+      const result = authMode === "signup"
+        ? await supabase.auth.signUp({ email: authEmail.trim(), password: authPassword, options: { emailRedirectTo: window.location.origin } })
+        : await supabase.auth.signInWithPassword({ email: authEmail.trim(), password: authPassword });
+      if (result.error) throw result.error;
+      if (authMode === "signup" && !result.data.session) {
+        setAuthError("Check your email for the confirmation link, then come back to sign in.");
+      } else {
+        setShowAuth(false);
+        setAuthPassword("");
+      }
+    } catch (error) {
+      setAuthError(error.message || "Couldn’t sign you in. Please try again.");
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function signInGoogle() {
+    setAuthBusy(true);
+    setAuthError("");
+    const { error } = await supabase.auth.signInWithOAuth({ provider: "google", options: { redirectTo: window.location.origin } });
+    if (error) { setAuthError(error.message); setAuthBusy(false); }
+  }
+
+  async function signOut() {
+    setAuthBusy(true);
+    const { error } = await supabase.auth.signOut();
+    if (error) setAuthError(error.message);
+    setAuthBusy(false);
+  }
 
   const used = monthCount(cards);
   const cats = ["All", ...new Set(cards.map((c) => c.category))];
@@ -212,6 +360,37 @@ export default function App() {
     <div className="wrap">
       <div className="top"><h1 className="logo"><span>Saved!</span></h1><div className="pill">{used}/{FREE} free saves</div></div>
       <p className="sub">Save a post. Find the place. 📍</p>
+      <div className="account-bar">
+        {session?.user ? (
+          <>
+            <span>☁️ Synced · {session.user.email}</span>
+            <button className="account-button" disabled={authBusy} onClick={signOut}>Log out</button>
+          </>
+        ) : (
+          <>
+            <span>Using Saved! as a guest</span>
+            <button className="account-button" onClick={() => { setShowAuth(!showAuth); setAuthError(""); }}>Sign in / Create account</button>
+          </>
+        )}
+      </div>
+      {showAuth && !session?.user && (
+        <section className="card auth-card">
+          <h2>{authMode === "login" ? "Welcome back 👋" : "Create your account ✨"}</h2>
+          <p className="hint">Sign in to keep your saved cards synced across devices. You can also keep using guest mode.</p>
+          <button className="google-button" type="button" disabled={authBusy} onClick={signInGoogle}>Continue with Google</button>
+          <div className="auth-divider">or continue with email</div>
+          <form onSubmit={submitEmailAuth}>
+            <label className="auth-label">Email</label>
+            <input type="email" autoComplete="email" required value={authEmail} onChange={(e) => setAuthEmail(e.target.value)} placeholder="you@example.com" />
+            <label className="auth-label">Password</label>
+            <input type="password" autoComplete={authMode === "signup" ? "new-password" : "current-password"} minLength={6} required value={authPassword} onChange={(e) => setAuthPassword(e.target.value)} placeholder="At least 6 characters" />
+            {authError && <p className="auth-error" role="alert">{authError}</p>}
+            <button className="pri auth-submit" type="submit" disabled={authBusy}>{authBusy ? "Please wait…" : authMode === "login" ? "Sign in" : "Create account"}</button>
+          </form>
+          <button className="auth-switch" type="button" onClick={() => { setAuthMode(authMode === "login" ? "signup" : "login"); setAuthError(""); }}>{authMode === "login" ? "New here? Create an account" : "Already have an account? Sign in"}</button>
+          <button className="auth-switch" type="button" onClick={() => setShowAuth(false)}>Continue as guest</button>
+        </section>
+      )}
       <div className="tabs" role="tablist">
         <button role="tab" aria-selected={tab === "add"} onClick={() => { setTab("add"); setMsg(""); }}>✨ Add</button>
         <button role="tab" aria-selected={tab === "saved"} onClick={() => { setTab("saved"); setMsg(""); }}>📌 Saved ({cards.length})</button>
