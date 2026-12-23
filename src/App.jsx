@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { supabase } from "./supabase";
+import { supabase } from "./lib/supabase";
+import Study from "./components/Study.jsx";
+import Folders from "./components/Folders.jsx";
+import { makeLink, readLink, downloadCsv } from "./lib/share.js";
 
 const KEY = "saved:v1", FREE = 20;
 const COL = { Cafe: "#ffd24d", Restaurant: "#ff8ac0", "Street food": "#ffb36b", Dessert: "#f3a6ff", Bar: "#9bd8ff", Attraction: "#b9f3c0", Hotel: "#c9c6ff", Shopping: "#ffe29a", Study: "#b7e4ff", Recipe: "#ffcf9e", Travel: "#c8f7dc", Fashion: "#ffc2e2", Fitness: "#d6ffa8", Idea: "#fff0a6", Other: "#e3e3e3" };
@@ -23,8 +25,8 @@ const norm = (p) => ({
   mustTry: arr(p.mustTry, 8, 100), popularItems: arr(p.popularItems, 8, 100), atmosphere: cl(p.atmosphere, 300), priceRange: cl(p.priceRange, 100),
   subject: cl(p.subject, 100), topic: cl(p.topic, 150), keyPoints: arr(p.keyPoints, 12, 400),
   definitions: A(p.definitions).slice(0, 12).map((d) => ({ term: cl(d && d.term, 100), meaning: cl(d && d.meaning, 500) })).filter((d) => d.term),
-  flashcards: A(p.flashcards).slice(0, 5).map((f) => ({ question: cl(f && f.question, 300), answer: cl(f && f.answer, 500) })).filter((f) => f.question),
-  ingredients: arr(p.ingredients, 20, 200), steps: arr(p.steps, 20, 500), tags: arr(p.tags, 8, 60), evidence: cl(p.evidence, 300),
+  flashcards: A(p.flashcards).slice(0, 50).map((f) => ({ question: cl(f && f.question, 300), answer: cl(f && f.answer, 500) })).filter((f) => f.question),
+  folder: cl(p.folder, 40), ingredients: arr(p.ingredients, 20, 200), steps: arr(p.steps, 20, 500), tags: arr(p.tags, 8, 60), evidence: cl(p.evidence, 300),
   latitude: Number(p.latitude) || null, longitude: Number(p.longitude) || null, website: safeUrl(p.website), phone: cl(p.phone, 60),
   openingHours: cl(p.openingHours, 180), cuisine: cl(p.cuisine, 100), osmUrl: safeUrl(p.osmUrl), sourceUrl: safeUrl(p.sourceUrl),
 });
@@ -51,10 +53,10 @@ function shrink(file) {
 
 const D = ({ t, children }) => <details style={{ margin: "8px 0" }}><summary style={{ cursor: "pointer", fontWeight: 800 }}>{t}</summary>{children}</details>;
 
-function Card({ c, onDel, onPatch, onShare, dist }) {
+function Card({ c, onDel, onPatch, onShare, dist, folders }) {
   const q = encodeURIComponent([c.name, c.area, c.city].filter(Boolean).join(", "));
   const place = !c.contentType || c.contentType === "place" || c.contentType === "travel";
-  const must = A(c.mustTry), pop = A(c.popularItems), pts = A(c.keyPoints), defs = A(c.definitions), fc = A(c.flashcards), ing = A(c.ingredients), steps = A(c.steps), tags = A(c.tags);
+  const must = A(c.mustTry), pop = A(c.popularItems), pts = A(c.keyPoints), defs = A(c.definitions), ing = A(c.ingredients), steps = A(c.steps), tags = A(c.tags);
   const maps = "https://www.google.com/maps/search/?api=1&query=" + (c.latitude && c.longitude ? c.latitude + "," + c.longitude : q);
   return (
     <article className="card">
@@ -82,7 +84,11 @@ function Card({ c, onDel, onPatch, onShare, dist }) {
       {c.phone && <p>☎️ {c.phone}</p>}
       {pts.length > 0 && <D t={"Key points (" + pts.length + ")"}><ul>{pts.map((k, i) => <li key={i}>{k}</li>)}</ul></D>}
       {defs.length > 0 && <D t={"Definitions (" + defs.length + ")"}><ul>{defs.map((d, i) => <li key={i}><b>{d.term}:</b> {d.meaning}</li>)}</ul></D>}
-      {fc.length > 0 && <D t={"Flashcards (" + fc.length + ")"}>{fc.map((f, i) => <D key={i} t={f.question}><p>{f.answer}</p></D>)}</D>}
+      {(c.contentType === "study" || c.category === "Study" || A(c.flashcards).length > 0) && <Study c={c} onPatch={onPatch} />}
+      <div style={{ display: "flex", gap: 8 }}>
+        <select aria-label="Category" style={sel} value={c.category} onChange={(e) => onPatch({ category: e.target.value })}>{Object.keys(COL).map((k) => <option key={k}>{k}</option>)}</select>
+        <select aria-label="Folder" style={sel} value={c.folder || ""} onChange={(e) => onPatch({ folder: e.target.value })}><option value="">No folder</option>{folders.map((f) => <option key={f}>{f}</option>)}</select>
+      </div>
       {ing.length > 0 && <D t="Ingredients"><ul>{ing.map((k, i) => <li key={i}>{k}</li>)}</ul></D>}
       {steps.length > 0 && <D t="Steps"><ol>{steps.map((k, i) => <li key={i}>{k}</li>)}</ol></D>}
       {tags.length > 0 && <div className="must">{tags.map((t) => <span key={t}>#{t}</span>)}</div>}
@@ -105,7 +111,10 @@ function MapView({ cards }) {
   const pins = cards.filter((c) => c.latitude && c.longitude);
   useEffect(() => {
     if (!el.current || !pins.length) return;
-    const map = L.map(el.current);
+    let map, gone = false;
+    import("leaflet").then(({ default: L }) => {
+    if (gone) return;
+    map = L.map(el.current);
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap contributors" }).addTo(map);
     const pts = pins.map((c) => {
       const box = document.createElement("div"), b = document.createElement("b"), a = document.createElement("a");
@@ -115,7 +124,8 @@ function MapView({ cards }) {
       return [c.latitude, c.longitude];
     });
     map.fitBounds(pts, { padding: [30, 30], maxZoom: 15 });
-    return () => map.remove();
+    });
+    return () => { gone = true; map?.remove(); };
   }, [cards]);
   return (
     <section className="card">
@@ -126,7 +136,7 @@ function MapView({ cards }) {
   );
 }
 
-export default function App() {
+export default function App({ onSignIn }) {
   const [cards, setCards] = useState(load);
   const [tab, setTab] = useState("add");
   const [cat, setCat] = useState("All");
@@ -141,26 +151,32 @@ export default function App() {
   const [session, setSession] = useState(null);
   const [authReady, setAuthReady] = useState(false);
   const [cloudUserId, setCloudUserId] = useState(null);
-  const [showAuth, setShowAuth] = useState(false);
-  const [authMode, setAuthMode] = useState("login");
-  const [authEmail, setAuthEmail] = useState("");
-  const [authPassword, setAuthPassword] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
-  const [authError, setAuthError] = useState("");
+
+  const [fold, setFold] = useState(null);
+  const [gone, setGone] = useState(null);
+  const [extra, setExtra] = useState([]);
+  const [incoming, setIncoming] = useState(null);
+  const folderKey = "saved:folders:" + (session?.user?.id || "guest");
+  const folders = [...new Set([...extra, ...cards.map((c) => c.folder).filter(Boolean)])];
+  const saveFolders = (next) => { setExtra(next); try { localStorage.setItem(folderKey, JSON.stringify(next)); } catch {} };
+  useEffect(() => { try { setExtra(JSON.parse(localStorage.getItem(folderKey) || "[]")); } catch { setExtra([]); } }, [folderKey]);
+  useEffect(() => {
+    if (window.location.hash.startsWith("#share=")) readLink(window.location.hash).then(setIncoming).catch(() => setMsg("That share link is broken."));
+  }, []);
 
   // Restore the current Supabase session and listen for sign-in/sign-out events.
   useEffect(() => {
     let alive = true;
     supabase.auth.getSession().then(({ data, error }) => {
       if (!alive) return;
-      if (error) setAuthError(error.message);
+      if (error) setMsg(error.message);
       setSession(data?.session || null);
       setAuthReady(true);
     });
     const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       setSession(nextSession || null);
       setAuthReady(true);
-      setAuthError("");
     });
     return () => {
       alive = false;
@@ -248,43 +264,14 @@ export default function App() {
         if (deleteError && !cancelled) setMsg("Cloud sync issue: " + deleteError.message);
       }
     }
-    syncCloudCards();
-    return () => { cancelled = true; };
+    const timer = setTimeout(syncCloudCards, 800); // waits until you stop typing
+    return () => { cancelled = true; clearTimeout(timer); };
   }, [cards, authReady, session?.user?.id, cloudUserId]);
-
-  async function submitEmailAuth(e) {
-    e.preventDefault();
-    setAuthBusy(true);
-    setAuthError("");
-    try {
-      const result = authMode === "signup"
-        ? await supabase.auth.signUp({ email: authEmail.trim(), password: authPassword, options: { emailRedirectTo: window.location.origin } })
-        : await supabase.auth.signInWithPassword({ email: authEmail.trim(), password: authPassword });
-      if (result.error) throw result.error;
-      if (authMode === "signup" && !result.data.session) {
-        setAuthError("Check your email for the confirmation link, then come back to sign in.");
-      } else {
-        setShowAuth(false);
-        setAuthPassword("");
-      }
-    } catch (error) {
-      setAuthError(error.message || "Couldn’t sign you in. Please try again.");
-    } finally {
-      setAuthBusy(false);
-    }
-  }
-
-  async function signInGoogle() {
-    setAuthBusy(true);
-    setAuthError("");
-    const { error } = await supabase.auth.signInWithOAuth({ provider: "google", options: { redirectTo: window.location.origin } });
-    if (error) { setAuthError(error.message); setAuthBusy(false); }
-  }
 
   async function signOut() {
     setAuthBusy(true);
     const { error } = await supabase.auth.signOut();
-    if (error) setAuthError(error.message);
+    if (error) setMsg(error.message);
     setAuthBusy(false);
   }
 
@@ -292,7 +279,7 @@ export default function App() {
   const cats = ["All", ...new Set(cards.map((c) => c.category))];
   const s = q.toLowerCase();
   const km = (c) => { if (!pos || !c.latitude || !c.longitude) return null; const r = (x) => (x * Math.PI) / 180, h = Math.sin(r(c.latitude - pos.latitude) / 2) ** 2 + Math.cos(r(pos.latitude)) * Math.cos(r(c.latitude)) * Math.sin(r(c.longitude - pos.longitude) / 2) ** 2; return 12742 * Math.asin(Math.sqrt(h)); };
-  let list = cards.filter((c) => (cat === "All" || c.category === cat) && (!s || [c.name, c.area, c.city, c.category, c.summary, c.subject, c.topic, ...A(c.mustTry), ...A(c.keyPoints), ...A(c.tags)].join(" ").toLowerCase().includes(s))).filter((c) => filt === "all" || (filt === "fav" && c.fav) || (filt === "visit" && !c.been) || (filt === "been" && c.been));
+  let list = cards.filter((c) => (!fold || c.folder === fold) && (cat === "All" || c.category === cat) && (!s || [c.name, c.area, c.city, c.category, c.summary, c.subject, c.topic, ...A(c.mustTry), ...A(c.keyPoints), ...A(c.tags)].join(" ").toLowerCase().includes(s))).filter((c) => filt === "all" || (filt === "fav" && c.fav) || (filt === "visit" && !c.been) || (filt === "been" && c.been));
   if (sort === "az") list = [...list].sort((a, b) => a.name.localeCompare(b.name));
   if (sort === "near") list = [...list].sort((a, b) => (km(a) ?? 1e9) - (km(b) ?? 1e9));
 
@@ -317,6 +304,26 @@ export default function App() {
       const more = data.filter((c) => c && c.name && !ids.has(c.id)).slice(0, 500).map((c) => ({ ...norm(c), id: cl(c.id, 60) || crypto.randomUUID(), at: Number(c.at) || Date.now(), fav: !!c.fav, been: !!c.been, note: cl(c.note, 1000), demo: !!c.demo }));
       setCards([...cards, ...more]); setMsg("Restored " + more.length + " cards ✅");
     } catch { setMsg("That file isn’t a Saved! backup."); }
+  }
+  function closeShared() { setIncoming(null); window.history.replaceState(null, "", window.location.pathname); }
+  function addShared() {
+    const name = cl(incoming.name, 40) || "Shared";
+    const more = A(incoming.cards).filter((c) => c && c.name).slice(0, Math.max(0, FREE - used)).map((c) => ({ ...norm(c), folder: name, id: crypto.randomUUID(), at: Date.now() }));
+    setCards((cs) => [...more, ...cs]); setMsg("Added " + more.length + " of " + A(incoming.cards).length + " cards to " + name); closeShared(); setFold(name); setTab("saved");
+  }
+  async function shareFolder() {
+    try { await copy(await makeLink(fold, list), "Link copied for " + list.length + " cards 🔗"); } catch { setMsg("Couldn’t make a link on this browser."); }
+  }
+  function deleteFolder() {
+    setCards((cs) => cs.map((c) => (c.folder === fold ? { ...c, folder: "" } : c))); saveFolders(extra.filter((f) => f !== fold)); setFold(null);
+  }
+  function remove(c) { setGone({ c, i: cards.findIndex((k) => k.id === c.id) }); setCards((cs) => cs.filter((k) => k.id !== c.id)); }
+  function undo() { setCards((cs) => [...cs.slice(0, gone.i), gone.c, ...cs.slice(gone.i)]); setGone(null); }
+  function surprise() {
+    const options = list.filter((c) => !c.been && (!c.contentType || c.contentType === "place"));
+    if (!options.length) return setMsg("No unvisited places in this list yet.");
+    const c = options[Math.floor(Math.random() * options.length)];
+    setQ(c.name); setMsg("How about " + c.name + "? 🎲 Clear the search to see everything.");
   }
   function onSort(v) {
     setSort(v);
@@ -369,35 +376,21 @@ export default function App() {
         ) : (
           <>
             <span>Using Saved! as a guest</span>
-            <button className="account-button" onClick={() => { setShowAuth(!showAuth); setAuthError(""); }}>Sign in / Create account</button>
+            <button className="account-button" onClick={onSignIn}>Sign in / Create account</button>
           </>
         )}
       </div>
-      {showAuth && !session?.user && (
-        <section className="card auth-card">
-          <h2>{authMode === "login" ? "Welcome back 👋" : "Create your account ✨"}</h2>
-          <p className="hint">Sign in to keep your saved cards synced across devices. You can also keep using guest mode.</p>
-          <button className="google-button" type="button" disabled={authBusy} onClick={signInGoogle}>Continue with Google</button>
-          <div className="auth-divider">or continue with email</div>
-          <form onSubmit={submitEmailAuth}>
-            <label className="auth-label">Email</label>
-            <input type="email" autoComplete="email" required value={authEmail} onChange={(e) => setAuthEmail(e.target.value)} placeholder="you@example.com" />
-            <label className="auth-label">Password</label>
-            <input type="password" autoComplete={authMode === "signup" ? "new-password" : "current-password"} minLength={6} required value={authPassword} onChange={(e) => setAuthPassword(e.target.value)} placeholder="At least 6 characters" />
-            {authError && <p className="auth-error" role="alert">{authError}</p>}
-            <button className="pri auth-submit" type="submit" disabled={authBusy}>{authBusy ? "Please wait…" : authMode === "login" ? "Sign in" : "Create account"}</button>
-          </form>
-          <button className="auth-switch" type="button" onClick={() => { setAuthMode(authMode === "login" ? "signup" : "login"); setAuthError(""); }}>{authMode === "login" ? "New here? Create an account" : "Already have an account? Sign in"}</button>
-          <button className="auth-switch" type="button" onClick={() => setShowAuth(false)}>Continue as guest</button>
-        </section>
-      )}
+      {incoming && <section className="card"><h3>Shared folder: {cl(incoming.name, 40)}</h3><p>{A(incoming.cards).length} cards</p><div className="acts"><button className="pri" disabled={!authReady || (!!session && cloudUserId !== session.user.id)} onClick={addShared}>Add to my Saved!</button><button onClick={closeShared}>No thanks</button></div></section>}
       <div className="tabs" role="tablist">
         <button role="tab" aria-selected={tab === "add"} onClick={() => { setTab("add"); setMsg(""); }}>✨ Add</button>
-        <button role="tab" aria-selected={tab === "saved"} onClick={() => { setTab("saved"); setMsg(""); }}>📌 Saved ({cards.length})</button>
+        <button role="tab" aria-selected={tab === "saved"} onClick={() => { setTab("saved"); setFold(null); setMsg(""); }}>📌 Saved ({cards.length})</button>
         <button role="tab" aria-selected={tab === "map"} onClick={() => { setTab("map"); setMsg(""); }}>🗺️ Map</button>
+        <button role="tab" aria-selected={tab === "folders"} onClick={() => { setTab("folders"); setMsg(""); }}>📁 Folders</button>
       </div>
 
-      {tab === "add" ? (
+      {tab === "folders" ? (
+        <Folders names={folders} cards={cards} onAdd={(n) => saveFolders([...new Set([...extra, n])])} onOpen={(n) => { setFold(n); setCat("All"); setTab("saved"); }} />
+      ) : tab === "add" ? (
         <section className="card">
           <h2>Drop a post 👀</h2>
           <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="Paste a link or caption, or type a place like “Cipriani NYC”…" />
@@ -417,17 +410,21 @@ export default function App() {
       ) : (
         <section>
           {msg && <p className="msg" aria-live="polite">{msg}</p>}
+          {fold && <><h2>📁 {fold}</h2><div className="acts" style={{ marginBottom: 12 }}><button disabled={!list.length} onClick={shareFolder}>🔗 Share link</button><button onClick={deleteFolder}>Delete folder</button><button onClick={() => setFold(null)}>Show all</button></div></>}
           <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search places, notes, recipes…" aria-label="Search saved places" />
           <div className="chips">{cats.map((c) => <button key={c} aria-pressed={c === cat} onClick={() => setCat(c)}>{c}</button>)}</div>
           <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
             <select aria-label="Filter" value={filt} onChange={(e) => setFilt(e.target.value)} style={sel}><option value="all">All</option><option value="fav">★ Favourites</option><option value="visit">To visit</option><option value="been">Been there</option></select>
             <select aria-label="Sort" value={sort} onChange={(e) => onSort(e.target.value)} style={sel}><option value="new">Newest</option><option value="near">Nearest</option><option value="az">A–Z</option></select>
           </div>
-          {list.map((c) => <Card key={c.id} c={c} dist={km(c)} onPatch={(p) => patch(c.id, p)} onShare={() => share(c)} onDel={() => setCards(cards.filter((k) => k.id !== c.id))} />)}
+          {gone && <div className="acts" style={{ marginBottom: 12 }}><button className="pri" onClick={undo}>↩ Undo delete: {gone.c.name}</button><button aria-label="Dismiss" onClick={() => setGone(null)}>✕</button></div>}
+          <button style={{ marginBottom: 12 }} onClick={surprise}>🎲 Surprise me</button>
+          {list.map((c) => <Card key={c.id} c={c} dist={km(c)} onPatch={(p) => patch(c.id, p)} onShare={() => share(c)} folders={folders} onDel={() => remove(c)} />)}
           {cards.length === 0 && <p className="empty">Nothing saved yet 🫥<br />Add your first post!</p>}
           <div className="acts" style={{ marginBottom: 20 }}>
             <button disabled={!list.length} onClick={copyList}>📋 Copy list</button>
             <button disabled={!cards.length} onClick={exportJson}>⬇ Backup</button>
+            <button disabled={!list.length} onClick={() => downloadCsv(fold || "saved", list)}>📄 CSV</button>
             <label className="btn file">⬆ Restore<input type="file" accept="application/json,.json" onChange={importJson} /></label>
           </div>
           <div className="card prem"><h3>Saved! Premium ✨</h3><p>Unlimited saves and shared group lists. Coming soon.</p></div>

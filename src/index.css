@@ -55,3 +55,12 @@ textarea{min-height:110px;resize:vertical}
 .auth-submit{width:100%;margin-top:8px}
 .auth-switch{width:100%;border:0;background:transparent;text-decoration:underline;padding:9px;font-size:13px}
 .auth-error{color:#b42318;font-size:13px;font-weight:700;margin:8px 0}
+
+/* Miscellaneous */
+.tabs{flex-wrap:wrap}
+.tabs button{padding:10px 8px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px}
+.tile{display:flex;flex-direction:column;align-items:center;gap:4px;padding:20px 8px;overflow-wrap:anywhere}
+.tile span{font-size:32px}
+.tile small{color:var(--mute)}
+.field{width:100%;font:inherit;border:2px solid var(--line);border-radius:14px;padding:12px;background:var(--bg);color:var(--ink);margin:8px 0}
