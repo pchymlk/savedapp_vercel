@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import "leaflet/dist/leaflet.css";
 import { supabase } from "./lib/supabase";
 import Study from "./components/Study.jsx";
+import Cook from "./components/Cook.jsx";
+import More from "./components/More.jsx";
 import Folders from "./components/Folders.jsx";
 import { makeLink, readLink, downloadCsv } from "./lib/share.js";
 
@@ -53,9 +55,12 @@ function shrink(file) {
 
 const D = ({ t, children }) => <details style={{ margin: "8px 0" }}><summary style={{ cursor: "pointer", fontWeight: 800 }}>{t}</summary>{children}</details>;
 
+const isPlace = (c) => !c.contentType || c.contentType === "place" || c.contentType === "travel";
+const typeFor = (k) => (k === "Study" ? "study" : k === "Recipe" ? "recipe" : ["Fashion", "Fitness", "Idea", "Other"].includes(k) ? "idea" : "place");
+
 function Card({ c, onDel, onPatch, onShare, dist, folders }) {
   const q = encodeURIComponent([c.name, c.area, c.city].filter(Boolean).join(", "));
-  const place = !c.contentType || c.contentType === "place" || c.contentType === "travel";
+  const place = isPlace(c);
   const must = A(c.mustTry), pop = A(c.popularItems), pts = A(c.keyPoints), defs = A(c.definitions), ing = A(c.ingredients), steps = A(c.steps), tags = A(c.tags);
   const maps = "https://www.google.com/maps/search/?api=1&query=" + (c.latitude && c.longitude ? c.latitude + "," + c.longitude : q);
   return (
@@ -67,7 +72,7 @@ function Card({ c, onDel, onPatch, onShare, dist, folders }) {
       <h3>{c.name}</h3>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "4px 0 8px" }}>
         <button style={chip(c.fav)} aria-pressed={!!c.fav} onClick={() => onPatch({ fav: !c.fav })}>{c.fav ? "★ Favourite" : "☆ Favourite"}</button>
-        <button style={chip(c.been)} aria-pressed={!!c.been} onClick={() => onPatch({ been: !c.been })}>{c.been ? "✓ Been there" : "○ To visit"}</button>
+        {place && <button style={chip(c.been)} aria-pressed={!!c.been} onClick={() => onPatch({ been: !c.been })}>{c.been ? "✓ Been there" : "○ To visit"}</button>}
         <button style={chip(false)} onClick={onShare}>↗ Share</button>
       </div>
       {dist != null && <p className="loc">🧭 {dist < 1 ? Math.round(dist * 1000) + " m" : dist.toFixed(1) + " km"} away</p>}
@@ -86,11 +91,12 @@ function Card({ c, onDel, onPatch, onShare, dist, folders }) {
       {defs.length > 0 && <D t={"Definitions (" + defs.length + ")"}><ul>{defs.map((d, i) => <li key={i}><b>{d.term}:</b> {d.meaning}</li>)}</ul></D>}
       {(c.contentType === "study" || c.category === "Study" || A(c.flashcards).length > 0) && <Study c={c} onPatch={onPatch} />}
       <div style={{ display: "flex", gap: 8 }}>
-        <select aria-label="Category" style={sel} value={c.category} onChange={(e) => onPatch({ category: e.target.value })}>{Object.keys(COL).map((k) => <option key={k}>{k}</option>)}</select>
+        <select aria-label="Category" style={sel} value={c.category} onChange={(e) => onPatch({ category: e.target.value, contentType: typeFor(e.target.value) })}>{Object.keys(COL).map((k) => <option key={k}>{k}</option>)}</select>
         <select aria-label="Folder" style={sel} value={c.folder || ""} onChange={(e) => onPatch({ folder: e.target.value })}><option value="">No folder</option>{folders.map((f) => <option key={f}>{f}</option>)}</select>
       </div>
       {ing.length > 0 && <D t="Ingredients"><ul>{ing.map((k, i) => <li key={i}>{k}</li>)}</ul></D>}
       {steps.length > 0 && <D t="Steps"><ol>{steps.map((k, i) => <li key={i}>{k}</li>)}</ol></D>}
+      <Cook c={c} />
       {tags.length > 0 && <div className="must">{tags.map((t) => <span key={t}>#{t}</span>)}</div>}
       {c.evidence && <p className="hint">From the post: {c.evidence}</p>}
       <D t="📝 My notes"><textarea value={c.note || ""} onChange={(e) => onPatch({ note: e.target.value })} placeholder="Who to go with, what to order…" style={{ minHeight: 70 }} /></D>
@@ -279,7 +285,7 @@ export default function App({ onSignIn }) {
   const cats = ["All", ...new Set(cards.map((c) => c.category))];
   const s = q.toLowerCase();
   const km = (c) => { if (!pos || !c.latitude || !c.longitude) return null; const r = (x) => (x * Math.PI) / 180, h = Math.sin(r(c.latitude - pos.latitude) / 2) ** 2 + Math.cos(r(pos.latitude)) * Math.cos(r(c.latitude)) * Math.sin(r(c.longitude - pos.longitude) / 2) ** 2; return 12742 * Math.asin(Math.sqrt(h)); };
-  let list = cards.filter((c) => (!fold || c.folder === fold) && (cat === "All" || c.category === cat) && (!s || [c.name, c.area, c.city, c.category, c.summary, c.subject, c.topic, ...A(c.mustTry), ...A(c.keyPoints), ...A(c.tags)].join(" ").toLowerCase().includes(s))).filter((c) => filt === "all" || (filt === "fav" && c.fav) || (filt === "visit" && !c.been) || (filt === "been" && c.been));
+  let list = cards.filter((c) => (!fold || c.folder === fold) && (cat === "All" || c.category === cat) && (!s || [c.name, c.area, c.city, c.category, c.summary, c.subject, c.topic, ...A(c.mustTry), ...A(c.keyPoints), ...A(c.tags)].join(" ").toLowerCase().includes(s))).filter((c) => filt === "all" || (filt === "fav" && c.fav) || (filt === "visit" && isPlace(c) && !c.been) || (filt === "been" && isPlace(c) && c.been));
   if (sort === "az") list = [...list].sort((a, b) => a.name.localeCompare(b.name));
   if (sort === "near") list = [...list].sort((a, b) => (km(a) ?? 1e9) - (km(b) ?? 1e9));
 
@@ -289,10 +295,15 @@ export default function App({ onSignIn }) {
   async function copy(t, ok) { try { await navigator.clipboard.writeText(t); setMsg(ok); } catch { setMsg("Couldn’t copy. Try again."); } }
   async function share(c) {
     const text = c.name + (where(c) ? " – " + where(c) : "");
+    if (!isPlace(c)) {
+      const notes = [c.name, c.summary, ...A(c.keyPoints), ...A(c.ingredients), ...A(c.steps)].filter(Boolean).join("\n");
+      if (navigator.share) { try { await navigator.share({ title: c.name, text: notes }); return; } catch (e) { if (e && e.name === "AbortError") return; } }
+      return copy(notes, "Copied to share 📋");
+    }
     if (navigator.share) { try { await navigator.share({ title: c.name, text, url: mapsUrl(c) }); return; } catch (e) { if (e && e.name === "AbortError") return; } }
     copy(text + "\n" + mapsUrl(c), "Copied to share 📋");
   }
-  const copyList = () => copy(list.map((c) => "• " + c.name + (where(c) ? " – " + where(c) : "") + "\n  " + mapsUrl(c)).join("\n"), "Copied " + list.length + " saved items 📋");
+  const copyList = () => copy(list.map((c) => "• " + c.name + (where(c) ? " – " + where(c) : "") + (isPlace(c) ? "\n  " + mapsUrl(c) : "")).join("\n"), "Copied " + list.length + " saved items 📋");
   function exportJson() { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(cards, null, 2)], { type: "application/json" })); a.download = "saved-backup.json"; a.click(); URL.revokeObjectURL(a.href); }
   async function importJson(e) {
     const f = e.target.files[0]; e.target.value = "";
@@ -320,11 +331,23 @@ export default function App({ onSignIn }) {
   function remove(c) { setGone({ c, i: cards.findIndex((k) => k.id === c.id) }); setCards((cs) => cs.filter((k) => k.id !== c.id)); }
   function undo() { setCards((cs) => [...cs.slice(0, gone.i), gone.c, ...cs.slice(gone.i)]); setGone(null); }
   function surprise() {
-    const options = list.filter((c) => !c.been && (!c.contentType || c.contentType === "place"));
+    const options = list.filter((c) => !c.been && isPlace(c));
     if (!options.length) return setMsg("No unvisited places in this list yet.");
     const c = options[Math.floor(Math.random() * options.length)];
     setQ(c.name); setMsg("How about " + c.name + "? 🎲 Clear the search to see everything.");
   }
+  function renameFolder(old, name) {
+    setCards((cs) => cs.map((c) => (c.folder === old ? { ...c, folder: name } : c))); saveFolders(extra.map((f) => (f === old ? name : f)).concat(name)); setFold(null);
+  }
+  function removeFolder(name) {
+    setCards((cs) => cs.map((c) => (c.folder === name ? { ...c, folder: "" } : c))); saveFolders(extra.filter((f) => f !== name)); setFold(null);
+  }
+  // Forgotten saves: at most one nudge a week, for something saved over 7 days ago
+  const week = 7 * 864e5;
+  const [nudged, setNudged] = useState(() => { try { return Number(localStorage.getItem("saved:nudged")) || 0; } catch { return 0; } });
+  const old = cards.filter((c) => !c.been && Date.now() - c.at > week);
+  const forgotten = Date.now() - nudged > week && old.length ? old[Math.floor(Date.now() / week) % old.length] : null;
+  function doneNudge() { const t = Date.now(); setNudged(t); try { localStorage.setItem("saved:nudged", String(t)); } catch {} }
   function onSort(v) {
     setSort(v);
     if (v === "near" && !pos) { if (navigator.geolocation) navigator.geolocation.getCurrentPosition((p) => setPos({ latitude: p.coords.latitude, longitude: p.coords.longitude }), () => setMsg("Allow location access to sort by distance.")); else setMsg("Location isn’t available on this device."); }
@@ -386,10 +409,13 @@ export default function App({ onSignIn }) {
         <button role="tab" aria-selected={tab === "saved"} onClick={() => { setTab("saved"); setFold(null); setMsg(""); }}>📌 Saved ({cards.length})</button>
         <button role="tab" aria-selected={tab === "map"} onClick={() => { setTab("map"); setMsg(""); }}>🗺️ Map</button>
         <button role="tab" aria-selected={tab === "folders"} onClick={() => { setTab("folders"); setMsg(""); }}>📁 Folders</button>
+        <button role="tab" aria-selected={tab === "more"} onClick={() => { setTab("more"); setMsg(""); }}>🧰 More</button>
       </div>
 
-      {tab === "folders" ? (
-        <Folders names={folders} cards={cards} onAdd={(n) => saveFolders([...new Set([...extra, n])])} onOpen={(n) => { setFold(n); setCat("All"); setTab("saved"); }} />
+      {tab === "more" ? (
+        <More cards={cards} session={session} />
+      ) : tab === "folders" ? (
+        <Folders names={folders} cards={cards} storageKey={folderKey + ":look"} onRename={renameFolder} onDelete={removeFolder} onAdd={(n) => saveFolders([...new Set([...extra, n])])} onOpen={(n) => { setFold(n); setCat("All"); setTab("saved"); }} />
       ) : tab === "add" ? (
         <section className="card">
           <h2>Drop a post 👀</h2>
@@ -417,6 +443,7 @@ export default function App({ onSignIn }) {
             <select aria-label="Filter" value={filt} onChange={(e) => setFilt(e.target.value)} style={sel}><option value="all">All</option><option value="fav">★ Favourites</option><option value="visit">To visit</option><option value="been">Been there</option></select>
             <select aria-label="Sort" value={sort} onChange={(e) => onSort(e.target.value)} style={sel}><option value="new">Newest</option><option value="near">Nearest</option><option value="az">A–Z</option></select>
           </div>
+          {forgotten && <div className="card"><p>💭 Remember <b>{forgotten.name}</b>? You saved it {Math.floor((Date.now() - forgotten.at) / 864e5)} days ago.</p><div className="acts"><button className="pri" onClick={() => { setFold(null); setCat("All"); setFilt("all"); setQ(forgotten.name); doneNudge(); }}>Show me</button><button onClick={doneNudge}>Not now</button></div></div>}
           {gone && <div className="acts" style={{ marginBottom: 12 }}><button className="pri" onClick={undo}>↩ Undo delete: {gone.c.name}</button><button aria-label="Dismiss" onClick={() => setGone(null)}>✕</button></div>}
           <button style={{ marginBottom: 12 }} onClick={surprise}>🎲 Surprise me</button>
           {list.map((c) => <Card key={c.id} c={c} dist={km(c)} onPatch={(p) => patch(c.id, p)} onShare={() => share(c)} folders={folders} onDel={() => remove(c)} />)}
