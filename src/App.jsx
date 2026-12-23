@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import "leaflet/dist/leaflet.css";
 import { supabase } from "./lib/supabase";
-import Study from "./components/study.jsx";
-import Folders from "./components/folders.jsx";
+import Study from "./components/Study.jsx";
+import Folders from "./components/Folders.jsx";
 import { makeLink, readLink, downloadCsv } from "./lib/share.js";
 
 const KEY = "saved:v1", FREE = 20;
