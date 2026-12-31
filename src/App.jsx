@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import "leaflet/dist/leaflet.css";
 import { supabase } from "./lib/supabase";
 import Study from "./components/Study.jsx";
+import "./light.css";
+import Premium from "./components/Premium.jsx";
 import Cook from "./components/Cook.jsx";
 import More from "./components/More.jsx";
 import Folders from "./components/Folders.jsx";
@@ -59,6 +61,7 @@ const isPlace = (c) => !c.contentType || c.contentType === "place" || c.contentT
 const typeFor = (k) => (k === "Study" ? "study" : k === "Recipe" ? "recipe" : ["Fashion", "Fitness", "Idea", "Other"].includes(k) ? "idea" : "place");
 
 function Card({ c, onDel, onPatch, onShare, dist, folders }) {
+  const [open, setOpen] = useState(false);
   const q = encodeURIComponent([c.name, c.area, c.city].filter(Boolean).join(", "));
   const place = isPlace(c);
   const must = A(c.mustTry), pop = A(c.popularItems), pts = A(c.keyPoints), defs = A(c.definitions), ing = A(c.ingredients), steps = A(c.steps), tags = A(c.tags);
@@ -70,9 +73,14 @@ function Card({ c, onDel, onPatch, onShare, dist, folders }) {
         <button className="x" aria-label={"Remove " + c.name} onClick={onDel}>✕</button>
       </div>
       <h3>{c.name}</h3>
+      {!open && <p className="loc">{place ? [c.area, c.city].filter(Boolean).join(" · ") || c.address || <a href={maps} target="_blank" rel="noopener noreferrer">Location not found. Tap to search Google Maps</a> : [c.subject, c.topic].filter(Boolean).join(" · ")}</p>}
+      <button aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Show less ▲" : "Show details ▼"}</button>
+      {open && <>
+      {place && !c.area && !c.city && !c.address && <p className="loc">Location not found. Tap Google Maps to search, or add it under Edit details.</p>}
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "4px 0 8px" }}>
         <button style={chip(c.fav)} aria-pressed={!!c.fav} onClick={() => onPatch({ fav: !c.fav })}>{c.fav ? "★ Favourite" : "☆ Favourite"}</button>
         {place && <button style={chip(c.been)} aria-pressed={!!c.been} onClick={() => onPatch({ been: !c.been })}>{c.been ? "✓ Been there" : "○ To visit"}</button>}
+        {place && <button style={chip(c.plan)} aria-pressed={!!c.plan} onClick={() => onPatch({ plan: !c.plan })}>{c.plan ? "✓ In weekend plan" : "Add to weekend plan"}</button>}
         <button style={chip(false)} onClick={onShare}>↗ Share</button>
       </div>
       {dist != null && <p className="loc">🧭 {dist < 1 ? Math.round(dist * 1000) + " m" : dist.toFixed(1) + " km"} away</p>}
@@ -104,10 +112,19 @@ function Card({ c, onDel, onPatch, onShare, dist, folders }) {
         {place && <a className="btn pri" href={maps} target="_blank" rel="noopener noreferrer">📍 Google Maps</a>}
         {place && <a className="btn" href={"https://waze.com/ul?q=" + q + "&navigate=yes"} target="_blank" rel="noopener noreferrer">🚗 Waze</a>}
         {c.osmUrl && <a className="btn" href={c.osmUrl} target="_blank" rel="noopener noreferrer">🗺️ OpenStreetMap</a>}
-        {c.website && <a className="btn" href={c.website} target="_blank" rel="noopener noreferrer">🌐 Website</a>}
+        {c.website && !/linktr\.ee/i.test(c.website) && <a className="btn" href={c.website} target="_blank" rel="noopener noreferrer">🌐 Website</a>}
         {c.sourceUrl && <a className="btn" href={c.sourceUrl} target="_blank" rel="noopener noreferrer">🔗 Source post</a>}
       </div>
       {c.osmUrl && <p className="hint">Place details © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>.</p>}
+      <D t="Edit details">
+        <input className="field" aria-label="Name" value={c.name} onChange={(e) => onPatch({ name: e.target.value })} />
+        {place && <>
+          <input className="field" placeholder="Area" value={c.area || ""} onChange={(e) => onPatch({ area: e.target.value })} />
+          <input className="field" placeholder="City" value={c.city || ""} onChange={(e) => onPatch({ city: e.target.value })} />
+          <input className="field" placeholder="Map pin: paste 5.97, 116.07 and press Tab" onBlur={(e) => { const m = e.target.value.match(/^\s*(-?\d+(\.\d+)?)\s*,\s*(-?\d+(\.\d+)?)\s*$/); if (m && Math.abs(m[1]) <= 90 && Math.abs(m[3]) <= 180) onPatch({ latitude: Number(m[1]), longitude: Number(m[3]), osmUrl: "" }); }} />
+        </>}
+      </D>
+      </>}
     </article>
   );
 }
@@ -312,14 +329,14 @@ export default function App({ onSignIn }) {
       const data = JSON.parse(await f.text());
       if (!Array.isArray(data)) throw new Error("bad");
       const ids = new Set(cards.map((c) => c.id));
-      const more = data.filter((c) => c && c.name && !ids.has(c.id)).slice(0, 500).map((c) => ({ ...norm(c), id: cl(c.id, 60) || crypto.randomUUID(), at: Number(c.at) || Date.now(), fav: !!c.fav, been: !!c.been, note: cl(c.note, 1000), demo: !!c.demo }));
+      const more = data.filter((c) => c && c.name && !ids.has(c.id)).slice(0, 500).map((c) => ({ ...norm(c), id: cl(c.id, 60) || crypto.randomUUID(), at: Number(c.at) || Date.now(), fav: !!c.fav, been: !!c.been, plan: !!c.plan, note: cl(c.note, 1000), demo: !!c.demo }));
       setCards([...cards, ...more]); setMsg("Restored " + more.length + " cards ✅");
     } catch { setMsg("That file isn’t a Saved! backup."); }
   }
   function closeShared() { setIncoming(null); window.history.replaceState(null, "", window.location.pathname); }
   function addShared() {
     const name = cl(incoming.name, 40) || "Shared";
-    const more = A(incoming.cards).filter((c) => c && c.name).slice(0, Math.max(0, FREE - used)).map((c) => ({ ...norm(c), folder: name, id: crypto.randomUUID(), at: Date.now() }));
+    const more = A(incoming.cards).filter((c) => c && c.name).slice(0, Math.max(0, limit - used)).map((c) => ({ ...norm(c), folder: name, id: crypto.randomUUID(), at: Date.now() }));
     setCards((cs) => [...more, ...cs]); setMsg("Added " + more.length + " of " + A(incoming.cards).length + " cards to " + name); closeShared(); setFold(name); setTab("saved");
   }
   async function shareFolder() {
@@ -348,6 +365,13 @@ export default function App({ onSignIn }) {
   const old = cards.filter((c) => !c.been && Date.now() - c.at > week);
   const forgotten = Date.now() - nudged > week && old.length ? old[Math.floor(Date.now() / week) % old.length] : null;
   function doneNudge() { const t = Date.now(); setNudged(t); try { localStorage.setItem("saved:nudged", String(t)); } catch {} }
+  const [premium, setPremium] = useState("");
+  useEffect(() => {
+    setPremium("");
+    if (!session) return;
+    supabase.from("premium_requests").select("status").order("created_at", { ascending: false }).limit(1).then(({ data }) => { const st = data?.[0]?.status; setPremium(st === "rejected" ? "" : st || ""); });
+  }, [session?.user?.id]);
+  const limit = premium === "approved" ? 10000 : FREE;
   function onSort(v) {
     setSort(v);
     if (v === "near" && !pos) { if (navigator.geolocation) navigator.geolocation.getCurrentPosition((p) => setPos({ latitude: p.coords.latitude, longitude: p.coords.longitude }), () => setMsg("Allow location access to sort by distance.")); else setMsg("Location isn’t available on this device."); }
@@ -356,13 +380,13 @@ export default function App({ onSignIn }) {
   async function pick(e) {
     const fs = [...e.target.files].slice(0, 5 - imgs.length);
     e.target.value = "";
-    try { const out = await Promise.all(fs.map(shrink)); setImgs([...imgs, ...out]); setMsg(""); } catch { setMsg("Couldn’t read that image. Try another one."); }
+    try { const out = await Promise.all(fs.map(shrink)); setImgs([...imgs, ...out]); setMsg(""); } catch { setMsg("Couldn’t read that image. Use a JPG or PNG screenshot (iPhone HEIC photos may not work)."); }
   }
 
   async function extract() {
     const t = text.trim();
     if (!t && !imgs.length) return setMsg("Paste a link or caption, or add screenshots first.");
-    const room = FREE - used;
+    const room = limit - used;
     if (room <= 0) return setMsg("You’ve used your 20 free saves this month. Premium unlocks unlimited saves.");
     setBusy(true); setMsg("Reading your post… 👀");
     try {
@@ -388,7 +412,7 @@ export default function App({ onSignIn }) {
 
   return (
     <div className="wrap">
-      <div className="top"><h1 className="logo"><span>Saved!</span></h1><div className="pill">{used}/{FREE} free saves</div></div>
+      <div className="top"><h1 className="logo"><span>Saved!</span></h1><div className="pill">{premium === "approved" ? "Premium ✨" : used + "/" + FREE + " free saves"}</div></div>
       <p className="sub">Save a post. Find the place. 📍</p>
       <div className="account-bar">
         {session?.user ? (
@@ -413,7 +437,7 @@ export default function App({ onSignIn }) {
       </div>
 
       {tab === "more" ? (
-        <More cards={cards} session={session} />
+        <More cards={cards} session={session} onPatch={patch} />
       ) : tab === "folders" ? (
         <Folders names={folders} cards={cards} storageKey={folderKey + ":look"} onRename={renameFolder} onDelete={removeFolder} onAdd={(n) => saveFolders([...new Set([...extra, n])])} onOpen={(n) => { setFold(n); setCat("All"); setTab("saved"); }} />
       ) : tab === "add" ? (
@@ -429,7 +453,8 @@ export default function App({ onSignIn }) {
             <button onClick={() => { setCards([{ id: crypto.randomUUID(), at: Date.now(), name: "Cloud 9 Café", area: "Tanjung Aru", city: "Kota Kinabalu", category: "Cafe", mustTry: ["Pandan latte", "Gula Melaka croffle"], summary: "Sunset views and a dreamy pastel interior.", demo: true }, ...cards]); setTab("saved"); }}>Try a demo</button>
           </div>
           <p className="msg" aria-live="polite">{msg}</p>
-          <p className="hint">Tip: you can type a place name, paste a caption or add screenshots. Links only share what the post makes public, so add screenshots for slides, videos or private posts. One post can give several cards: places, study notes or recipes.</p>
+          {imgs.length > 0 && <p className="hint">{imgs.length} of 5 screenshots ready.</p>}
+          <div className="hint"><b>How to use</b><ol><li>Paste a public social media link or caption, or upload screenshots.</li><li>Tap Make my card.</li><li>Open the Saved tab to view your card.</li></ol>Typing a place name? Add the area or city, e.g. “Cipriani, New York”. For posts with several places, upload a screenshot of each slide.</div>
         </section>
       ) : tab === "map" ? (
         <MapView cards={cards} />
@@ -454,7 +479,7 @@ export default function App({ onSignIn }) {
             <button disabled={!list.length} onClick={() => downloadCsv(fold || "saved", list)}>📄 CSV</button>
             <label className="btn file">⬆ Restore<input type="file" accept="application/json,.json" onChange={importJson} /></label>
           </div>
-          <div className="card prem"><h3>Saved! Premium ✨</h3><p>Unlimited saves and shared group lists. Coming soon.</p></div>
+          <Premium session={session} status={premium} onSent={() => setPremium("pending")} onSignIn={onSignIn} />
         </section>
       )}
     </div>

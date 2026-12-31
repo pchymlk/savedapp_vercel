@@ -18,21 +18,24 @@ function Shopping() {
   );
 }
 
-function Plan({ cards }) {
-  const places = cards.filter((c) => c.latitude && c.longitude && !c.been);
-  const [ids, setIds] = useState([]);
-  const left = places.filter((c) => ids.includes(c.id));
+function Plan({ cards, onPatch }) {
+  const [visited, setVisited] = useState(true);
+  const places = cards.filter((c) => (!c.contentType || c.contentType === "place" || c.contentType === "travel") && (visited || !c.been));
+  const chosen = places.filter((c) => c.plan).slice(0, 5);
+  const left = chosen.filter((c) => c.latitude && c.longitude);
   const route = left.splice(0, 1);
   const d = (a, b) => Math.hypot(a.latitude - b.latitude, (a.longitude - b.longitude) * Math.cos((a.latitude * Math.PI) / 180));
   while (left.length) { const last = route[route.length - 1]; left.sort((a, b) => d(last, a) - d(last, b)); route.push(left.shift()); }
-  const at = (c) => c.latitude + "," + c.longitude;
-  const url = route.length > 1 && "https://www.google.com/maps/dir/?api=1&origin=" + at(route[0]) + "&destination=" + at(route[route.length - 1]) + "&waypoints=" + encodeURIComponent(route.slice(1, -1).map(at).join("|"));
+  route.push(...chosen.filter((c) => !c.latitude || !c.longitude));
+  const at = (c) => (c.latitude && c.longitude ? c.latitude + "," + c.longitude : [c.name, c.area, c.city].filter(Boolean).join(", "));
+  const url = route.length > 0 && "https://www.google.com/maps/dir/?api=1&destination=" + encodeURIComponent(at(route[route.length - 1])) + (route.length > 1 ? "&origin=" + encodeURIComponent(at(route[0])) + "&waypoints=" + encodeURIComponent(route.slice(1, -1).map(at).join("|")) : "");
   return (
     <div className="card">
-      <h2>Weekend plan 🗓️</h2>
-      <p className="hint">Pick up to 5 places. The first one in the list is your start.</p>
-      {places.map((c) => <label key={c.id} style={{ display: "block", padding: 6 }}><input type="checkbox" checked={ids.includes(c.id)} disabled={!ids.includes(c.id) && ids.length >= 5} onChange={() => setIds(ids.includes(c.id) ? ids.filter((x) => x !== c.id) : [...ids, c.id])} /> {c.name} {c.city && "· " + c.city}</label>)}
-      {!places.length && <p>Save places with a map pin first.</p>}
+      <h2>Weekend plan</h2>
+      <label><input type="checkbox" checked={visited} onChange={() => setVisited(!visited)} /> Include visited places</label>
+      <p className="hint">Pick up to 5. Places without a map pin are searched by name and go last.</p>
+      {places.map((c) => <label key={c.id} style={{ display: "block", padding: 6 }}><input type="checkbox" checked={!!c.plan} disabled={!c.plan && chosen.length >= 5} onChange={() => onPatch(c.id, { plan: !c.plan })} /> {c.name}{c.been ? " (visited)" : ""}{!c.latitude && " · no pin"}</label>)}
+      {!places.length && <p>Save a place first.</p>}
       {url && <><ol>{route.map((c) => <li key={c.id}>{c.name}</li>)}</ol><a className="btn pri" href={url} target="_blank" rel="noopener noreferrer">Open route</a></>}
     </div>
   );
@@ -86,6 +89,6 @@ function Together({ cards, session }) {
   );
 }
 
-export default function More({ cards, session }) {
-  return <section><Together cards={cards} session={session} /><Plan cards={cards} /><Shopping /></section>;
+export default function More({ cards, session, onPatch }) {
+  return <section><Together cards={cards} session={session} /><Plan cards={cards} onPatch={onPatch} /><Shopping /></section>;
 }

@@ -1,0 +1,8 @@
+body{font-weight:400;font-size:15px}
+button,.btn{font-weight:600!important;border-width:1px;padding:10px 14px}
+textarea,input,select,.card,.sticker,.pill,.must span{border-width:1px!important}
+.card{box-shadow:2px 2px 0 var(--shadow)}
+.sub,.loc,.hint,.msg,.account-bar,.empty{font-weight:500}
+h2{font-size:22px;font-weight:700}h3{font-size:19px;font-weight:600}
+.logo{font-size:44px}.sub{font-size:17px}
+.field{width:100%;font:inherit;border:1px solid var(--line);border-radius:12px;padding:10px;background:var(--bg);color:var(--ink);margin:6px 0}
