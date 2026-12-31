@@ -1,0 +1,20 @@
+body{background-image:radial-gradient(circle at 10% 5%,rgba(212,240,138,.28),transparent 40%),radial-gradient(circle at 90% 40%,rgba(255,138,192,.2),transparent 40%),radial-gradient(circle at 20% 95%,rgba(155,216,255,.22),transparent 40%);background-attachment:fixed;min-height:100vh}
+@keyframes pop{from{opacity:0;transform:translateY(18px) scale(.96)}}
+@keyframes wiggle{0%,88%,100%{transform:rotate(-3deg)}91%{transform:rotate(4deg) scale(1.06)}95%{transform:rotate(-7deg)}}
+@keyframes hop{50%{transform:translateY(-12px) rotate(12deg)}}
+.card{animation:pop .4s cubic-bezier(.2,1.4,.4,1) backwards}
+article.card:nth-of-type(2){animation-delay:.07s}
+article.card:nth-of-type(3){animation-delay:.14s}
+article.card:nth-of-type(n+4){animation-delay:.2s}
+.logo span{animation:wiggle 6s ease-in-out infinite}
+button,.btn{transition:transform .15s cubic-bezier(.3,1.8,.5,1),background-color .2s}
+button:hover:not(:disabled),.btn:hover{transform:translateY(-2px) rotate(-1deg)}
+button:active:not(:disabled),.btn:active{transform:scale(.93)}
+button[aria-pressed=true]{animation:hop .4s}
+.tabs button[aria-selected=true]{background:linear-gradient(120deg,#d4f08a,#9bd8ff);color:#1c2e1c}
+.sticker{transform:rotate(-3deg)}
+.loader{width:100%;text-align:center;font-size:28px}
+.loader span{display:inline-block;margin:0 6px;animation:hop .7s ease-in-out infinite}
+.loader span:nth-child(2){animation-delay:.12s}
+.loader span:nth-child(3){animation-delay:.24s}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

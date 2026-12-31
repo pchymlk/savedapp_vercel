@@ -3,7 +3,9 @@ import "leaflet/dist/leaflet.css";
 import { supabase } from "./lib/supabase";
 import Study from "./components/Study.jsx";
 import "./light.css";
+import "./fun.css";
 import Premium from "./components/Premium.jsx";
+import Tour from "./components/Tour.jsx";
 import Cook from "./components/Cook.jsx";
 import More from "./components/More.jsx";
 import Folders from "./components/Folders.jsx";
@@ -36,7 +38,7 @@ const norm = (p) => ({
 });
 
 // Shrinks a screenshot to max 1024px and returns a JPEG data URL
-function shrink(file) {
+function shrink(file, max = 1024) {
   return new Promise((res, rej) => {
     const r = new FileReader();
     r.onerror = rej;
@@ -44,7 +46,7 @@ function shrink(file) {
       const i = new Image();
       i.onerror = rej;
       i.onload = () => {
-        const s = Math.min(1, 1024 / Math.max(i.width, i.height)), c = document.createElement("canvas");
+        const s = Math.min(1, max / Math.max(i.width, i.height)), c = document.createElement("canvas");
         c.width = Math.round(i.width * s); c.height = Math.round(i.height * s);
         c.getContext("2d").drawImage(i, 0, 0, c.width, c.height);
         res(c.toDataURL("image/jpeg", 0.7));
@@ -60,6 +62,17 @@ const D = ({ t, children }) => <details style={{ margin: "8px 0" }}><summary sty
 const isPlace = (c) => !c.contentType || c.contentType === "place" || c.contentType === "travel";
 const typeFor = (k) => (k === "Study" ? "study" : k === "Recipe" ? "recipe" : ["Fashion", "Fitness", "Idea", "Other"].includes(k) ? "idea" : "place");
 
+function confetti() {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  for (let i = 0; i < 40; i++) {
+    const el = document.createElement("span");
+    el.textContent = ["🎉", "✨", "💚", "⭐", "📍"][i % 5];
+    el.style.cssText = "position:fixed;top:-30px;z-index:4000;pointer-events:none;font-size:22px;left:" + Math.random() * 95 + "vw";
+    document.body.append(el);
+    el.animate([{ transform: "none" }, { transform: "translate(" + (Math.random() * 120 - 60) + "px, 110vh) rotate(" + (Math.random() * 720 - 360) + "deg)" }], { duration: 1400 + Math.random() * 1200, easing: "ease-in" }).onfinish = () => el.remove();
+  }
+}
+
 function Card({ c, onDel, onPatch, onShare, dist, folders }) {
   const [open, setOpen] = useState(false);
   const q = encodeURIComponent([c.name, c.area, c.city].filter(Boolean).join(", "));
@@ -73,6 +86,7 @@ function Card({ c, onDel, onPatch, onShare, dist, folders }) {
         <button className="x" aria-label={"Remove " + c.name} onClick={onDel}>✕</button>
       </div>
       <h3>{c.name}</h3>
+      {A(c.photos).length > 0 && <div style={{ display: "flex", gap: 8, overflowX: "auto", margin: "8px 0" }}>{(open ? c.photos : c.photos.slice(0, 1)).map((u, i) => <div key={i} style={{ position: "relative", flex: "none" }}><img src={u} alt={c.name + " picture " + (i + 1)} style={{ height: open ? 180 : 110, maxWidth: "100%", display: "block", borderRadius: 12 }} />{open && <button aria-label="Remove picture" style={{ position: "absolute", top: 4, right: 4, padding: "0 8px" }} onClick={() => onPatch({ photos: c.photos.filter((_, k) => k !== i) })}>✕</button>}</div>)}</div>}
       {!open && <p className="loc">{place ? [c.area, c.city].filter(Boolean).join(" · ") || c.address || <a href={maps} target="_blank" rel="noopener noreferrer">Location not found. Tap to search Google Maps</a> : [c.subject, c.topic].filter(Boolean).join(" · ")}</p>}
       <button aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Show less ▲" : "Show details ▼"}</button>
       {open && <>
@@ -116,6 +130,10 @@ function Card({ c, onDel, onPatch, onShare, dist, folders }) {
         {c.sourceUrl && <a className="btn" href={c.sourceUrl} target="_blank" rel="noopener noreferrer">🔗 Source post</a>}
       </div>
       {c.osmUrl && <p className="hint">Place details © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>.</p>}
+      {A(c.photos).length < 3 && <label className="btn file">Add pictures from gallery<input type="file" accept="image/*" multiple onChange={async (e) => {
+        const files = [...e.target.files].slice(0, 3 - A(c.photos).length); e.target.value = "";
+        try { const added = await Promise.all(files.map((f) => shrink(f, 600))); onPatch({ photos: [...A(c.photos), ...added] }); } catch { alert("Couldn’t read that picture. Try a JPG or PNG."); }
+      }} /></label>}
       <D t="Edit details">
         <input className="field" aria-label="Name" value={c.name} onChange={(e) => onPatch({ name: e.target.value })} />
         {place && <>
@@ -168,6 +186,7 @@ export default function App({ onSignIn }) {
   const [imgs, setImgs] = useState([]);
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
+  const [keepPics, setKeepPics] = useState(true);
   const [sort, setSort] = useState("new");
   const [filt, setFilt] = useState("all");
   const [pos, setPos] = useState(null);
@@ -265,7 +284,7 @@ export default function App({ onSignIn }) {
   useEffect(() => {
     if (!authReady) return;
     if (!session?.user?.id) {
-      try { localStorage.setItem(KEY, JSON.stringify(cards)); } catch {}
+      try { localStorage.setItem(KEY, JSON.stringify(cards)); } catch { setMsg("Browser storage is full. Remove some pictures, or they won’t be saved."); }
       return;
     }
     if (cloudUserId !== session.user.id) return;
@@ -329,7 +348,7 @@ export default function App({ onSignIn }) {
       const data = JSON.parse(await f.text());
       if (!Array.isArray(data)) throw new Error("bad");
       const ids = new Set(cards.map((c) => c.id));
-      const more = data.filter((c) => c && c.name && !ids.has(c.id)).slice(0, 500).map((c) => ({ ...norm(c), id: cl(c.id, 60) || crypto.randomUUID(), at: Number(c.at) || Date.now(), fav: !!c.fav, been: !!c.been, plan: !!c.plan, note: cl(c.note, 1000), demo: !!c.demo }));
+      const more = data.filter((c) => c && c.name && !ids.has(c.id)).slice(0, 500).map((c) => ({ ...norm(c), id: cl(c.id, 60) || crypto.randomUUID(), at: Number(c.at) || Date.now(), fav: !!c.fav, been: !!c.been, plan: !!c.plan, photos: A(c.photos).filter((u) => /^data:image\/jpeg;base64,/.test(u)).slice(0, 3), note: cl(c.note, 1000), demo: !!c.demo }));
       setCards([...cards, ...more]); setMsg("Restored " + more.length + " cards ✅");
     } catch { setMsg("That file isn’t a Saved! backup."); }
   }
@@ -340,7 +359,7 @@ export default function App({ onSignIn }) {
     setCards((cs) => [...more, ...cs]); setMsg("Added " + more.length + " of " + A(incoming.cards).length + " cards to " + name); closeShared(); setFold(name); setTab("saved");
   }
   async function shareFolder() {
-    try { await copy(await makeLink(fold, list), "Link copied for " + list.length + " cards 🔗"); } catch { setMsg("Couldn’t make a link on this browser."); }
+    try { await copy(await makeLink(fold, list.map(({ photos, ...c }) => c)), "Link copied for " + list.length + " cards 🔗"); } catch { setMsg("Couldn’t make a link on this browser."); }
   }
   function deleteFolder() {
     setCards((cs) => cs.map((c) => (c.folder === fold ? { ...c, folder: "" } : c))); saveFolders(extra.filter((f) => f !== fold)); setFold(null);
@@ -372,6 +391,8 @@ export default function App({ onSignIn }) {
     supabase.from("premium_requests").select("status").order("created_at", { ascending: false }).limit(1).then(({ data }) => { const st = data?.[0]?.status; setPremium(st === "rejected" ? "" : st || ""); });
   }, [session?.user?.id]);
   const limit = premium === "approved" ? 10000 : FREE;
+  const [tour, setTour] = useState(() => { try { return !localStorage.getItem("saved:toured"); } catch { return true; } });
+  function endTour() { setTour(false); try { localStorage.setItem("saved:toured", "1"); } catch {} }
   function onSort(v) {
     setSort(v);
     if (v === "near" && !pos) { if (navigator.geolocation) navigator.geolocation.getCurrentPosition((p) => setPos({ latitude: p.coords.latitude, longitude: p.coords.longitude }), () => setMsg("Allow location access to sort by distance.")); else setMsg("Location isn’t available on this device."); }
@@ -404,8 +425,9 @@ export default function App({ onSignIn }) {
       const fresh = found.filter((p) => !have.has(p.contentType + ":" + p.name.toLowerCase() + ":" + p.city.toLowerCase()));
       if (!fresh.length) return setMsg("You’ve already saved that one ✅");
       const take = fresh.slice(0, room), at = Date.now();
-      setCards([...take.map((c) => ({ id: crypto.randomUUID(), at, ...c })), ...cards]);
-      setText(""); setImgs([]); setTab("saved");
+      const photos = keepPics && take.length === 1 ? await Promise.all(imgs.slice(0, 3).map(async (u) => shrink(await (await fetch(u)).blob(), 600))) : [];
+      setCards([...take.map((c) => ({ id: crypto.randomUUID(), at, ...c, photos })), ...cards]);
+      setText(""); setImgs([]); setTab("saved"); confetti();
       setMsg("Saved " + take.length + " item" + (take.length > 1 ? "s" : "") + "! 🎉" + (fresh.length > take.length ? " " + (fresh.length - take.length) + " more didn’t fit in your 20 free saves." : "") + (found.length > fresh.length ? " " + (found.length - fresh.length) + " already saved, skipped." : "") + (d.note ? " " + d.note : ""));
     } catch { setMsg("Something went wrong. Try again."); } finally { setBusy(false); }
   }
@@ -428,6 +450,8 @@ export default function App({ onSignIn }) {
         )}
       </div>
       {incoming && <section className="card"><h3>Shared folder: {cl(incoming.name, 40)}</h3><p>{A(incoming.cards).length} cards</p><div className="acts"><button className="pri" disabled={!authReady || (!!session && cloudUserId !== session.user.id)} onClick={addShared}>Add to my Saved!</button><button onClick={closeShared}>No thanks</button></div></section>}
+      <button onClick={() => { setTab("add"); setTour(true); }}>How to use</button>
+      {tour && tab === "add" && <Tour onDone={endTour} />}
       <div className="tabs" role="tablist">
         <button role="tab" aria-selected={tab === "add"} onClick={() => { setTab("add"); setMsg(""); }}>✨ Add</button>
         <button role="tab" aria-selected={tab === "saved"} onClick={() => { setTab("saved"); setFold(null); setMsg(""); }}>📌 Saved ({cards.length})</button>
@@ -446,15 +470,17 @@ export default function App({ onSignIn }) {
           <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="Paste a link or caption, or type a place like “Cipriani NYC”…" />
           {imgs.length > 0 && <div style={{ display: "flex", gap: 8, overflowX: "auto", marginTop: 12 }}>{imgs.map((u, i) => <div key={i} style={{ position: "relative", flex: "none" }}><img src={u} alt={"Screenshot " + (i + 1)} style={{ height: 110, display: "block", border: "2px solid var(--line)", borderRadius: 12 }} /><button aria-label="Remove screenshot" style={{ position: "absolute", top: 4, right: 4, padding: "0 8px", borderRadius: 99 }} onClick={() => setImgs(imgs.filter((_, k) => k !== i))}>✕</button></div>)}</div>}
           <div className="acts">
-            <label className="btn file">📸 Add screenshots (up to 5)<input type="file" accept="image/*" multiple onChange={pick} /></label>
+            <label className="btn file">Choose from gallery (up to 5)<input type="file" accept="image/*" multiple onChange={pick} /></label>
+            <label className="btn file">Take a photo<input type="file" accept="image/*" capture="environment" onChange={pick} /></label>
           </div>
           <div className="acts">
+            {busy && <div className="loader" aria-hidden="true"><span>🔎</span><span>📍</span><span>✨</span></div>}
             <button className="pri" disabled={busy} onClick={extract}>Make my card ✨</button>
             <button onClick={() => { setCards([{ id: crypto.randomUUID(), at: Date.now(), name: "Cloud 9 Café", area: "Tanjung Aru", city: "Kota Kinabalu", category: "Cafe", mustTry: ["Pandan latte", "Gula Melaka croffle"], summary: "Sunset views and a dreamy pastel interior.", demo: true }, ...cards]); setTab("saved"); }}>Try a demo</button>
           </div>
           <p className="msg" aria-live="polite">{msg}</p>
-          {imgs.length > 0 && <p className="hint">{imgs.length} of 5 screenshots ready.</p>}
-          <div className="hint"><b>How to use</b><ol><li>Paste a public social media link or caption, or upload screenshots.</li><li>Tap Make my card.</li><li>Open the Saved tab to view your card.</li></ol>Typing a place name? Add the area or city, e.g. “Cipriani, New York”. For posts with several places, upload a screenshot of each slide.</div>
+          {imgs.length > 0 && <label className="hint" style={{ display: "block" }}><input type="checkbox" checked={keepPics} onChange={() => setKeepPics(!keepPics)} /> {imgs.length} of 5 ready. Show up to 3 on the card (when the post makes one card).</label>}
+          <p className="hint">Typing a place name? Add the area or city. For posts with several places, upload a screenshot of each slide.</p>
         </section>
       ) : tab === "map" ? (
         <MapView cards={cards} />

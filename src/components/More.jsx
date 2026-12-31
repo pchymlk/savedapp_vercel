@@ -59,7 +59,7 @@ function Together({ cards, session }) {
   async function add(id) {
     const card = cards.find((c) => c.id === id);
     if (!card) return;
-    const { note, fav, been, folder, demo, ...data } = card; // private fields stay with you
+    const { note, fav, been, folder, demo, photos, plan, ...data } = card; // private fields stay with you
     if (check(await supabase.from("shared_cards").upsert({ folder_id: open.id, id, data }))) loadItems();
   }
   async function leave() {
