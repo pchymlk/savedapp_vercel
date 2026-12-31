@@ -66,8 +66,7 @@ export default function Gate() {
         <h2>{mode === "login" ? "Welcome back 👋" : "Create your account ✨"}</h2>
         <p className="hint">Sign in to sync your saved cards across devices.</p>
         <button className="google-button" type="button" disabled={busy} onClick={google}>Continue with Google</button>
-        <div className="auth-divider">or continue with email</div>
-        <form onSubmit={submit}>
+<button type="button" style={{ width: "100%", margin: "12px 0" }} onClick={() => document.getElementById("email").focus()}>Continue with email</button>        <form onSubmit={submit}>
           <label className="auth-label" htmlFor="email">Email</label>
           <input id="email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
           <label className="auth-label" htmlFor="password">Password</label>

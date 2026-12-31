@@ -73,30 +73,50 @@ function confetti() {
   }
 }
 
-function Edit({ c, place, onPatch }) {
-  const start = () => ({ name: c.name, area: c.area || "", city: c.city || "", note: c.note || "", pin: c.latitude && c.longitude ? c.latitude + ", " + c.longitude : "" });
+function Edit({ c, place, folders, onPatch }) {
+  const start = () => ({ name: c.name, category: c.category, folder: c.folder || "", icon: c.icon || "", colour: c.colour || "", area: c.area || "", city: c.city || "", pin: c.latitude && c.longitude ? c.latitude + ", " + c.longitude : "", summary: c.summary || "", mustTry: A(c.mustTry).join(", "), tags: A(c.tags).join(", "), note: c.note || "", photos: A(c.photos) });
   const [f, setF] = useState(start);
   const [status, setStatus] = useState("");
   const changed = JSON.stringify(f) !== JSON.stringify(start());
-  const input = (key, label) => <input className="field" aria-label={label} placeholder={label} value={f[key]} onChange={(e) => { setF({ ...f, [key]: e.target.value }); setStatus(""); }} />;
+  const set = (key, value) => { setF((old) => ({ ...old, [key]: value })); setStatus(""); };
+  const input = (key, label) => <label style={{ display: "block" }}>{label}<input className="field" value={f[key]} onChange={(e) => set(key, e.target.value)} /></label>;
+  const area = (key, label) => <label style={{ display: "block" }}>{label}<textarea style={{ minHeight: 70 }} value={f[key]} onChange={(e) => set(key, e.target.value)} /></label>;
+  const list = (t) => t.split(",").map((x) => x.trim()).filter(Boolean).slice(0, 8);
+  async function addPhotos(e) {
+    const files = [...e.target.files].slice(0, 3 - f.photos.length); e.target.value = "";
+    try { const added = await Promise.all(files.map((x) => shrink(x, 600))); set("photos", [...f.photos, ...added].slice(0, 3)); } catch { setStatus("Couldn’t read that picture. Try a JPG or PNG."); }
+  }
   function save() {
     if (!f.name.trim()) return setStatus("Give the card a name.");
-    const next = { name: f.name.trim(), area: f.area.trim(), city: f.city.trim(), note: f.note };
-    if (place && f.pin !== start().pin) {
-      const m = f.pin.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
-      if (f.pin.trim() && !(m && Math.abs(m[1]) <= 90 && Math.abs(m[2]) <= 180)) return setStatus("Map pin should look like 5.97, 116.07");
+    const { pin, ...rest } = f;
+    const next = { ...rest, name: f.name.trim(), mustTry: list(f.mustTry), tags: list(f.tags) };
+    if (f.category !== c.category) next.contentType = typeFor(f.category);
+    if (pin !== start().pin) {
+      const m = pin.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
+      if (pin.trim() && !(m && Math.abs(m[1]) <= 90 && Math.abs(m[2]) <= 180)) return setStatus("Map pin should look like 5.97, 116.07");
       Object.assign(next, { latitude: m ? Number(m[1]) : null, longitude: m ? Number(m[2]) : null, osmUrl: "" });
     }
     onPatch(next);
-    setF({ ...f, name: next.name, area: next.area, city: next.city });
+    setF({ ...f, name: next.name, mustTry: next.mustTry.join(", "), tags: next.tags.join(", ") });
     setStatus("Saved ✓");
   }
   return (
-    <D t="✏️ Edit details and notes">
+    <D t="✏️ Edit card">
       {input("name", "Name")}
-      {place && <>{input("area", "Area")}{input("city", "City")}{input("pin", "Map pin, e.g. 5.97, 116.07")}</>}
-      <textarea aria-label="My notes" placeholder="Who to go with, what to order…" style={{ minHeight: 70 }} value={f.note} onChange={(e) => { setF({ ...f, note: e.target.value }); setStatus(""); }} />
-      <button className="pri" onClick={save}>Save changes</button>
+      <label style={{ display: "block" }}>Category<select className="field" value={f.category} onChange={(e) => set("category", e.target.value)}>{Object.keys(COL).map((k) => <option key={k}>{k}</option>)}</select></label>
+      <label style={{ display: "block" }}>Folder<select className="field" value={f.folder} onChange={(e) => set("folder", e.target.value)}><option value="">No folder</option>{folders.map((x) => <option key={x}>{x}</option>)}</select></label>
+      <p>Icon</p>
+      <div className="acts">{["", "❤️", "⭐", "🔥", "🌸", "🎯", "🧋", "🍜", "📚", "🏖️"].map((i) => <button key={i} aria-pressed={f.icon === i} style={{ outline: f.icon === i ? "3px solid var(--ink)" : "none" }} onClick={() => set("icon", i)}>{i || "Auto"}</button>)}</div>
+      <p>Card colour</p>
+      <div className="acts">{["", "#ff8ac0", "#ffd24d", "#9bd8ff", "#c9c6ff", "#ffb36b", "#b9f3c0"].map((x) => <button key={x} aria-label={x ? "Colour " + x : "Default colour"} aria-pressed={f.colour === x} style={{ background: x || undefined, color: x ? "#1c2e1c" : undefined, minWidth: 44 }} onClick={() => set("colour", x)}>{f.colour === x ? "✓" : x ? " " : "Auto"}</button>)}</div>
+      <p>Pictures (up to 3)</p>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>{f.photos.map((u, i) => <div key={i} style={{ position: "relative" }}><img src={u} alt={"Picture " + (i + 1)} style={{ height: 90, borderRadius: 12 }} /><button aria-label="Remove picture" style={{ position: "absolute", top: 2, right: 2, padding: "0 8px" }} onClick={() => set("photos", f.photos.filter((_, k) => k !== i))}>✕</button></div>)}</div>
+      {f.photos.length < 3 && <label className="btn file">Add from gallery<input type="file" accept="image/*" multiple onChange={addPhotos} /></label>}
+      {place && <>{input("area", "Area")}{input("city", "City")}{input("pin", "Map pin, e.g. 5.97, 116.07")}{input("mustTry", "Must try (separate with commas)")}</>}
+      {area("summary", "Description")}
+      {input("tags", "Tags (separate with commas)")}
+      {area("note", "My notes")}
+      <button className="pri" style={{ width: "100%" }} onClick={save}>Save changes</button>
       <p className="msg" aria-live="polite">{status || (changed ? "You have unsaved changes." : "")}</p>
     </D>
   );
@@ -109,13 +129,13 @@ function Card({ c, onDel, onPatch, onShare, dist, folders }) {
   const must = A(c.mustTry), pop = A(c.popularItems), pts = A(c.keyPoints), defs = A(c.definitions), ing = A(c.ingredients), steps = A(c.steps), tags = A(c.tags);
   const maps = "https://www.google.com/maps/search/?api=1&query=" + (c.latitude && c.longitude ? c.latitude + "," + c.longitude : q);
   return (
-    <article className="card">
+    <article className="card" style={c.colour ? { borderColor: c.colour, boxShadow: "5px 5px 0 " + c.colour } : undefined}>
       <div className="hd">
-        <span className="sticker" style={{ background: COL[c.category] || COL.Other }}>{EMO[c.category] || "📍"} {c.category}{c.demo ? " · demo" : ""}</span>
+        <span className="sticker" style={{ background: COL[c.category] || COL.Other }}>{c.icon || EMO[c.category] || "📍"} {c.category}{c.demo ? " · demo" : ""}</span>
         <button className="x" aria-label={"Remove " + c.name} onClick={onDel}>✕</button>
       </div>
       <h3>{c.name}</h3>
-      {A(c.photos).length > 0 && <div style={{ display: "flex", gap: 8, overflowX: "auto", margin: "8px 0" }}>{(open ? c.photos : c.photos.slice(0, 1)).map((u, i) => <div key={i} style={{ position: "relative", flex: "none" }}><img src={u} alt={c.name + " picture " + (i + 1)} style={{ height: open ? 180 : 110, maxWidth: "100%", display: "block", borderRadius: 12 }} />{open && <button aria-label="Remove picture" style={{ position: "absolute", top: 4, right: 4, padding: "0 8px" }} onClick={() => onPatch({ photos: c.photos.filter((_, k) => k !== i) })}>✕</button>}</div>)}</div>}
+      {A(c.photos).length > 0 && <div style={{ display: "flex", gap: 8, overflowX: "auto", margin: "8px 0" }}>{(open ? c.photos : c.photos.slice(0, 1)).map((u, i) => <img key={i} src={u} alt={c.name + " picture " + (i + 1)} style={{ height: open ? 180 : 110, borderRadius: 12 }} />)}</div>}
       {!open && <p className="loc">{place ? [c.area, c.city].filter(Boolean).join(" · ") || c.address || <a href={maps} target="_blank" rel="noopener noreferrer">Location not found. Tap to search Google Maps</a> : [c.subject, c.topic].filter(Boolean).join(" · ")}</p>}
       <button aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Show less ▲" : "Show details ▼"}</button>
       {open && <>
@@ -141,10 +161,6 @@ function Card({ c, onDel, onPatch, onShare, dist, folders }) {
       {pts.length > 0 && <D t={"Key points (" + pts.length + ")"}><ul>{pts.map((k, i) => <li key={i}>{k}</li>)}</ul></D>}
       {defs.length > 0 && <D t={"Definitions (" + defs.length + ")"}><ul>{defs.map((d, i) => <li key={i}><b>{d.term}:</b> {d.meaning}</li>)}</ul></D>}
       {(c.contentType === "study" || c.category === "Study" || A(c.flashcards).length > 0) && <Study c={c} onPatch={onPatch} />}
-      <div style={{ display: "flex", gap: 8 }}>
-        <select aria-label="Category" style={sel} value={c.category} onChange={(e) => onPatch({ category: e.target.value, contentType: typeFor(e.target.value) })}>{Object.keys(COL).map((k) => <option key={k}>{k}</option>)}</select>
-        <select aria-label="Folder" style={sel} value={c.folder || ""} onChange={(e) => onPatch({ folder: e.target.value })}><option value="">No folder</option>{folders.map((f) => <option key={f}>{f}</option>)}</select>
-      </div>
       {ing.length > 0 && <D t="Ingredients"><ul>{ing.map((k, i) => <li key={i}>{k}</li>)}</ul></D>}
       {steps.length > 0 && <D t="Steps"><ol>{steps.map((k, i) => <li key={i}>{k}</li>)}</ol></D>}
       <Cook c={c} />
@@ -158,11 +174,7 @@ function Card({ c, onDel, onPatch, onShare, dist, folders }) {
         {c.sourceUrl && <a className="btn" href={c.sourceUrl} target="_blank" rel="noopener noreferrer">🔗 Source post</a>}
       </div>
       {c.osmUrl && <p className="hint">Place details © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>.</p>}
-      {A(c.photos).length < 3 && <label className="btn file">Add pictures from gallery<input type="file" accept="image/*" multiple onChange={async (e) => {
-        const files = [...e.target.files].slice(0, 3 - A(c.photos).length); e.target.value = "";
-        try { const added = await Promise.all(files.map((f) => shrink(f, 600))); onPatch({ photos: [...A(c.photos), ...added] }); } catch { alert("Couldn’t read that picture. Try a JPG or PNG."); }
-      }} /></label>}
-      <Edit c={c} place={place} onPatch={onPatch} />
+      <Edit c={c} place={place} folders={folders} onPatch={onPatch} />
       </>}
     </article>
   );
@@ -369,7 +381,7 @@ export default function App({ onSignIn }) {
       const data = JSON.parse(await f.text());
       if (!Array.isArray(data)) throw new Error("bad");
       const ids = new Set(cards.map((c) => c.id));
-      const more = data.filter((c) => c && c.name && !ids.has(c.id)).slice(0, 500).map((c) => ({ ...norm(c), id: cl(c.id, 60) || crypto.randomUUID(), at: Number(c.at) || Date.now(), fav: !!c.fav, been: !!c.been, plan: !!c.plan, photos: A(c.photos).filter((u) => /^data:image\/jpeg;base64,/.test(u)).slice(0, 3), note: cl(c.note, 1000), demo: !!c.demo }));
+      const more = data.filter((c) => c && c.name && !ids.has(c.id)).slice(0, 500).map((c) => ({ ...norm(c), id: cl(c.id, 60) || crypto.randomUUID(), at: Number(c.at) || Date.now(), fav: !!c.fav, been: !!c.been, plan: !!c.plan, icon: cl(c.icon, 8), colour: /^#[0-9a-f]{6}$/i.test(c.colour) ? c.colour : "", photos: A(c.photos).filter((u) => /^data:image\/jpeg;base64,/.test(u)).slice(0, 3), note: cl(c.note, 1000), demo: !!c.demo }));
       setCards([...cards, ...more]); setMsg("Restored " + more.length + " cards ✅");
     } catch { setMsg("That file isn’t a Saved! backup."); }
   }
