@@ -3,7 +3,7 @@ import "leaflet/dist/leaflet.css";
 import { supabase } from "./lib/supabase";
 import Study from "./components/Study.jsx";
 import "./light.css";
-import "./fun.css";
+import "./Fun.css";
 import Premium from "./components/Premium.jsx";
 import Tour from "./components/Tour.jsx";
 import Cook from "./components/Cook.jsx";
