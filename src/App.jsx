@@ -3,7 +3,7 @@ import "leaflet/dist/leaflet.css";
 import { supabase } from "./lib/supabase";
 import Study from "./components/Study.jsx";
 import "./light.css";
-import "./Fun.css";
+import "./fun.css";
 import Premium from "./components/Premium.jsx";
 import Tour from "./components/Tour.jsx";
 import Cook from "./components/Cook.jsx";
@@ -73,6 +73,35 @@ function confetti() {
   }
 }
 
+function Edit({ c, place, onPatch }) {
+  const start = () => ({ name: c.name, area: c.area || "", city: c.city || "", note: c.note || "", pin: c.latitude && c.longitude ? c.latitude + ", " + c.longitude : "" });
+  const [f, setF] = useState(start);
+  const [status, setStatus] = useState("");
+  const changed = JSON.stringify(f) !== JSON.stringify(start());
+  const input = (key, label) => <input className="field" aria-label={label} placeholder={label} value={f[key]} onChange={(e) => { setF({ ...f, [key]: e.target.value }); setStatus(""); }} />;
+  function save() {
+    if (!f.name.trim()) return setStatus("Give the card a name.");
+    const next = { name: f.name.trim(), area: f.area.trim(), city: f.city.trim(), note: f.note };
+    if (place && f.pin !== start().pin) {
+      const m = f.pin.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
+      if (f.pin.trim() && !(m && Math.abs(m[1]) <= 90 && Math.abs(m[2]) <= 180)) return setStatus("Map pin should look like 5.97, 116.07");
+      Object.assign(next, { latitude: m ? Number(m[1]) : null, longitude: m ? Number(m[2]) : null, osmUrl: "" });
+    }
+    onPatch(next);
+    setF({ ...f, name: next.name, area: next.area, city: next.city });
+    setStatus("Saved ✓");
+  }
+  return (
+    <D t="✏️ Edit details and notes">
+      {input("name", "Name")}
+      {place && <>{input("area", "Area")}{input("city", "City")}{input("pin", "Map pin, e.g. 5.97, 116.07")}</>}
+      <textarea aria-label="My notes" placeholder="Who to go with, what to order…" style={{ minHeight: 70 }} value={f.note} onChange={(e) => { setF({ ...f, note: e.target.value }); setStatus(""); }} />
+      <button className="pri" onClick={save}>Save changes</button>
+      <p className="msg" aria-live="polite">{status || (changed ? "You have unsaved changes." : "")}</p>
+    </D>
+  );
+}
+
 function Card({ c, onDel, onPatch, onShare, dist, folders }) {
   const [open, setOpen] = useState(false);
   const q = encodeURIComponent([c.name, c.area, c.city].filter(Boolean).join(", "));
@@ -121,7 +150,6 @@ function Card({ c, onDel, onPatch, onShare, dist, folders }) {
       <Cook c={c} />
       {tags.length > 0 && <div className="must">{tags.map((t) => <span key={t}>#{t}</span>)}</div>}
       {c.evidence && <p className="hint">From the post: {c.evidence}</p>}
-      <D t="📝 My notes"><textarea value={c.note || ""} onChange={(e) => onPatch({ note: e.target.value })} placeholder="Who to go with, what to order…" style={{ minHeight: 70 }} /></D>
       <div className="row" style={{ flexWrap: "wrap" }}>
         {place && <a className="btn pri" href={maps} target="_blank" rel="noopener noreferrer">📍 Google Maps</a>}
         {place && <a className="btn" href={"https://waze.com/ul?q=" + q + "&navigate=yes"} target="_blank" rel="noopener noreferrer">🚗 Waze</a>}
@@ -134,14 +162,7 @@ function Card({ c, onDel, onPatch, onShare, dist, folders }) {
         const files = [...e.target.files].slice(0, 3 - A(c.photos).length); e.target.value = "";
         try { const added = await Promise.all(files.map((f) => shrink(f, 600))); onPatch({ photos: [...A(c.photos), ...added] }); } catch { alert("Couldn’t read that picture. Try a JPG or PNG."); }
       }} /></label>}
-      <D t="Edit details">
-        <input className="field" aria-label="Name" value={c.name} onChange={(e) => onPatch({ name: e.target.value })} />
-        {place && <>
-          <input className="field" placeholder="Area" value={c.area || ""} onChange={(e) => onPatch({ area: e.target.value })} />
-          <input className="field" placeholder="City" value={c.city || ""} onChange={(e) => onPatch({ city: e.target.value })} />
-          <input className="field" placeholder="Map pin: paste 5.97, 116.07 and press Tab" onBlur={(e) => { const m = e.target.value.match(/^\s*(-?\d+(\.\d+)?)\s*,\s*(-?\d+(\.\d+)?)\s*$/); if (m && Math.abs(m[1]) <= 90 && Math.abs(m[3]) <= 180) onPatch({ latitude: Number(m[1]), longitude: Number(m[3]), osmUrl: "" }); }} />
-        </>}
-      </D>
+      <Edit c={c} place={place} onPatch={onPatch} />
       </>}
     </article>
   );
@@ -471,6 +492,7 @@ export default function App({ onSignIn }) {
           {imgs.length > 0 && <div style={{ display: "flex", gap: 8, overflowX: "auto", marginTop: 12 }}>{imgs.map((u, i) => <div key={i} style={{ position: "relative", flex: "none" }}><img src={u} alt={"Screenshot " + (i + 1)} style={{ height: 110, display: "block", border: "2px solid var(--line)", borderRadius: 12 }} /><button aria-label="Remove screenshot" style={{ position: "absolute", top: 4, right: 4, padding: "0 8px", borderRadius: 99 }} onClick={() => setImgs(imgs.filter((_, k) => k !== i))}>✕</button></div>)}</div>}
           <div className="acts">
             <label className="btn file">Choose from gallery (up to 5)<input type="file" accept="image/*" multiple onChange={pick} /></label>
+            <label className="btn file">Take a photo<input type="file" accept="image/*" capture="environment" onChange={pick} /></label>
           </div>
           <div className="acts">
             {busy && <div className="loader" aria-hidden="true"><span>🔎</span><span>📍</span><span>✨</span></div>}
