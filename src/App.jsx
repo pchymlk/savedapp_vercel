@@ -73,7 +73,7 @@ function confetti() {
   }
 }
 
-function Edit({ c, place, folders, onPatch }) {
+function Edit({ c, place, folders, onPatch, onSave }) {
   const start = () => ({ name: c.name, category: c.category, folder: c.folder || "", icon: c.icon || "", colour: c.colour || "", area: c.area || "", city: c.city || "", pin: c.latitude && c.longitude ? c.latitude + ", " + c.longitude : "", summary: c.summary || "", mustTry: A(c.mustTry).join(", "), tags: A(c.tags).join(", "), note: c.note || "", photos: A(c.photos) });
   const [f, setF] = useState(start);
   const [status, setStatus] = useState("");
@@ -86,7 +86,7 @@ function Edit({ c, place, folders, onPatch }) {
     const files = [...e.target.files].slice(0, 3 - f.photos.length); e.target.value = "";
     try { const added = await Promise.all(files.map((x) => shrink(x, 600))); set("photos", [...f.photos, ...added].slice(0, 3)); } catch { setStatus("Couldn’t read that picture. Try a JPG or PNG."); }
   }
-  function save() {
+  async function save() {
     if (!f.name.trim()) return setStatus("Give the card a name.");
     const { pin, ...rest } = f;
     const next = { ...rest, name: f.name.trim(), mustTry: list(f.mustTry), tags: list(f.tags) };
@@ -98,7 +98,8 @@ function Edit({ c, place, folders, onPatch }) {
     }
     onPatch(next);
     setF({ ...f, name: next.name, mustTry: next.mustTry.join(", "), tags: next.tags.join(", ") });
-    setStatus("Saved ✓");
+    setStatus("Saving…");
+    setStatus(await onSave({ ...c, ...next, updated: Date.now() }));
   }
   return (
     <D t="✏️ Edit card">
@@ -122,7 +123,7 @@ function Edit({ c, place, folders, onPatch }) {
   );
 }
 
-function Card({ c, onDel, onPatch, onShare, dist, folders }) {
+function Card({ c, onDel, onPatch, onShare, dist, folders, onSave }) {
   const [open, setOpen] = useState(false);
   const q = encodeURIComponent([c.name, c.area, c.city].filter(Boolean).join(", "));
   const place = isPlace(c);
@@ -174,7 +175,7 @@ function Card({ c, onDel, onPatch, onShare, dist, folders }) {
         {c.sourceUrl && <a className="btn" href={c.sourceUrl} target="_blank" rel="noopener noreferrer">🔗 Source post</a>}
       </div>
       {c.osmUrl && <p className="hint">Place details © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>.</p>}
-      <Edit c={c} place={place} folders={folders} onPatch={onPatch} />
+      <Edit c={c} place={place} folders={folders} onPatch={onPatch} onSave={onSave} />
       </>}
     </article>
   );
@@ -290,7 +291,11 @@ export default function App({ onSignIn }) {
       const cloudCards = (data || []).map((row) => row.data).filter((card) => card && card.id);
       const byId = new Map();
       newGuestCards.forEach((card) => byId.set(card.id, card));
-      cloudCards.forEach((card) => byId.set(card.id, card));
+      // Keep edits made on this device that haven't reached the account yet
+      let cache = [];
+      try { cache = JSON.parse(localStorage.getItem("saved:v1:user:" + userId) || "[]"); } catch {}
+      const local = new Map(cache.map((card) => [card.id, card]));
+      cloudCards.forEach((card) => { const mine = local.get(card.id); byId.set(card.id, (mine?.updated || 0) > (card.updated || 0) ? mine : card); });
       const merged = [...byId.values()];
 
       if (newGuestCards.length) {
@@ -358,7 +363,7 @@ export default function App({ onSignIn }) {
   if (sort === "az") list = [...list].sort((a, b) => a.name.localeCompare(b.name));
   if (sort === "near") list = [...list].sort((a, b) => (km(a) ?? 1e9) - (km(b) ?? 1e9));
 
-  const patch = (id, p) => setCards((cs) => cs.map((c) => (c.id === id ? { ...c, ...p } : c)));
+  const patch = (id, p) => setCards((cs) => cs.map((c) => (c.id === id ? { ...c, ...p, updated: Date.now() } : c)));
   const where = (c) => [c.area, c.city].filter(Boolean).join(", ");
   const mapsUrl = (c) => "https://www.google.com/maps/search/?api=1&query=" + (c.latitude && c.longitude ? c.latitude + "," + c.longitude : encodeURIComponent([c.name, c.area, c.city].filter(Boolean).join(", ")));
   async function copy(t, ok) { try { await navigator.clipboard.writeText(t); setMsg(ok); } catch { setMsg("Couldn’t copy. Try again."); } }
@@ -426,6 +431,14 @@ export default function App({ onSignIn }) {
   const limit = premium === "approved" ? 10000 : FREE;
   const [tour, setTour] = useState(() => { try { return !localStorage.getItem("saved:toured"); } catch { return true; } });
   function endTour() { setTour(false); try { localStorage.setItem("saved:toured", "1"); } catch {} }
+  async function saveNow(card) {
+    const userId = session?.user?.id;
+    let onDevice = true;
+    try { localStorage.setItem(userId ? "saved:v1:user:" + userId : KEY, JSON.stringify(cards.map((c) => (c.id === card.id ? card : c)))); } catch { onDevice = false; }
+    if (!userId) return onDevice ? "Saved on this device ✓" : "Not saved: browser storage is full. Remove some pictures.";
+    const { error } = await supabase.from("saved_items").upsert({ id: card.id, user_id: userId, data: card }, { onConflict: "id" });
+    return error ? "Not saved to your account: " + error.message : "Saved to your account ✓";
+  }
   function onSort(v) {
     setSort(v);
     if (v === "near" && !pos) { if (navigator.geolocation) navigator.geolocation.getCurrentPosition((p) => setPos({ latitude: p.coords.latitude, longitude: p.coords.longitude }), () => setMsg("Allow location access to sort by distance.")); else setMsg("Location isn’t available on this device."); }
@@ -458,7 +471,7 @@ export default function App({ onSignIn }) {
       const fresh = found.filter((p) => !have.has(p.contentType + ":" + p.name.toLowerCase() + ":" + p.city.toLowerCase()));
       if (!fresh.length) return setMsg("You’ve already saved that one ✅");
       const take = fresh.slice(0, room), at = Date.now();
-      const photos = keepPics && take.length === 1 ? await Promise.all(imgs.slice(0, 3).map(async (u) => shrink(await (await fetch(u)).blob(), 600))) : [];
+      const photos = keepPics ? await Promise.all(imgs.slice(0, take.length === 1 ? 3 : 1).map(async (u) => shrink(await (await fetch(u)).blob(), 600))) : [];
       setCards([...take.map((c) => ({ id: crypto.randomUUID(), at, ...c, photos })), ...cards]);
       setText(""); setImgs([]); setTab("saved"); confetti();
       setMsg("Saved " + take.length + " item" + (take.length > 1 ? "s" : "") + "! 🎉" + (fresh.length > take.length ? " " + (fresh.length - take.length) + " more didn’t fit in your 20 free saves." : "") + (found.length > fresh.length ? " " + (found.length - fresh.length) + " already saved, skipped." : "") + (d.note ? " " + d.note : ""));
@@ -512,7 +525,7 @@ export default function App({ onSignIn }) {
             <button onClick={() => { setCards([{ id: crypto.randomUUID(), at: Date.now(), name: "Cloud 9 Café", area: "Tanjung Aru", city: "Kota Kinabalu", category: "Cafe", mustTry: ["Pandan latte", "Gula Melaka croffle"], summary: "Sunset views and a dreamy pastel interior.", demo: true }, ...cards]); setTab("saved"); }}>Try a demo</button>
           </div>
           <p className="msg" aria-live="polite">{msg}</p>
-          {imgs.length > 0 && <label className="hint" style={{ display: "block" }}><input type="checkbox" checked={keepPics} onChange={() => setKeepPics(!keepPics)} /> {imgs.length} of 5 ready. Show up to 3 on the card (when the post makes one card).</label>}
+          {imgs.length > 0 && <label className="hint" style={{ display: "block" }}><input type="checkbox" checked={keepPics} onChange={() => setKeepPics(!keepPics)} /> {imgs.length} of 5 ready. Show them on the card.</label>}
           <p className="hint">Typing a place name? Add the area or city. For posts with several places, upload a screenshot of each slide.</p>
         </section>
       ) : tab === "map" ? (
@@ -530,7 +543,7 @@ export default function App({ onSignIn }) {
           {forgotten && <div className="card"><p>💭 Remember <b>{forgotten.name}</b>? You saved it {Math.floor((Date.now() - forgotten.at) / 864e5)} days ago.</p><div className="acts"><button className="pri" onClick={() => { setFold(null); setCat("All"); setFilt("all"); setQ(forgotten.name); doneNudge(); }}>Show me</button><button onClick={doneNudge}>Not now</button></div></div>}
           {gone && <div className="acts" style={{ marginBottom: 12 }}><button className="pri" onClick={undo}>↩ Undo delete: {gone.c.name}</button><button aria-label="Dismiss" onClick={() => setGone(null)}>✕</button></div>}
           <button style={{ marginBottom: 12 }} onClick={surprise}>🎲 Surprise me</button>
-          {list.map((c) => <Card key={c.id} c={c} dist={km(c)} onPatch={(p) => patch(c.id, p)} onShare={() => share(c)} folders={folders} onDel={() => remove(c)} />)}
+          {list.map((c) => <Card key={c.id} c={c} dist={km(c)} onPatch={(p) => patch(c.id, p)} onShare={() => share(c)} folders={folders} onSave={saveNow} onDel={() => remove(c)} />)}
           {cards.length === 0 && <p className="empty">Nothing saved yet 🫥<br />Add your first post!</p>}
           <div className="acts" style={{ marginBottom: 20 }}>
             <button disabled={!list.length} onClick={copyList}>📋 Copy list</button>
