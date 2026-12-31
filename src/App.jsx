@@ -471,7 +471,6 @@ export default function App({ onSignIn }) {
           {imgs.length > 0 && <div style={{ display: "flex", gap: 8, overflowX: "auto", marginTop: 12 }}>{imgs.map((u, i) => <div key={i} style={{ position: "relative", flex: "none" }}><img src={u} alt={"Screenshot " + (i + 1)} style={{ height: 110, display: "block", border: "2px solid var(--line)", borderRadius: 12 }} /><button aria-label="Remove screenshot" style={{ position: "absolute", top: 4, right: 4, padding: "0 8px", borderRadius: 99 }} onClick={() => setImgs(imgs.filter((_, k) => k !== i))}>✕</button></div>)}</div>}
           <div className="acts">
             <label className="btn file">Choose from gallery (up to 5)<input type="file" accept="image/*" multiple onChange={pick} /></label>
-            <label className="btn file">Take a photo<input type="file" accept="image/*" capture="environment" onChange={pick} /></label>
           </div>
           <div className="acts">
             {busy && <div className="loader" aria-hidden="true"><span>🔎</span><span>📍</span><span>✨</span></div>}

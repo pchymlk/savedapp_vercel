@@ -17,19 +17,24 @@ export default function Tour({ onDone }) {
 
   useEffect(() => {
     const el = document.querySelector(selector);
-    if (!el) return setBox(null);
-    el.scrollIntoView({ block: "center" });
-    const measure = () => setBox(el.getBoundingClientRect());
-    measure();
-    window.addEventListener("resize", measure);
-    window.addEventListener("scroll", measure);
-    return () => { window.removeEventListener("resize", measure); window.removeEventListener("scroll", measure); };
+    setBox(null);
+    if (!el) return;
+    el.scrollIntoView({ block: "center", behavior: "instant" });
+    let frame, last = "";
+    // Re-measure every frame, so animations, scrolling and phone toolbars can't leave the highlight behind
+    const track = () => {
+      const r = el.getBoundingClientRect(), h = window.innerHeight;
+      const key = [r.top, r.left, r.width, r.height, h].map(Math.round).join();
+      if (key !== last) { last = key; setBox({ top: r.top, left: r.left, width: r.width, height: r.height, bottom: r.bottom, screen: h }); }
+      frame = requestAnimationFrame(track);
+    };
+    track();
+    return () => cancelAnimationFrame(frame);
   }, [selector]);
 
-  const below = box && box.bottom + 240 < window.innerHeight;
-  const width = Math.min(300, window.innerWidth - 24);
-  const left = box ? Math.max(12, Math.min(box.left + box.width / 2 - width / 2, window.innerWidth - width - 12)) : 12;
-  const place = !box ? { top: 80 } : below ? { top: box.bottom + 44 } : { bottom: window.innerHeight - box.top + 44 };
+  // The text sits at the far end of the screen from the highlighted button
+  const below = box && box.top + box.height / 2 < box.screen / 2;
+  const sheet = below || !box ? { bottom: "calc(12px + env(safe-area-inset-bottom, 0px))" } : { top: "calc(12px + env(safe-area-inset-top, 0px))" };
 
   return (
     <div role="dialog" aria-modal="true" aria-label="How to use Saved!" style={{ position: "fixed", inset: 0, zIndex: 3000, background: box ? "transparent" : "rgba(0,0,0,.7)" }}>
@@ -37,7 +42,7 @@ export default function Tour({ onDone }) {
         <div style={{ position: "fixed", top: box.top - 6, left: box.left - 6, width: box.width + 12, height: box.height + 12, borderRadius: 16, border: "3px solid #ffd24d", boxShadow: "0 0 0 9999px rgba(0,0,0,.7)" }} />
         <div aria-hidden="true" style={{ position: "fixed", left: box.left + box.width / 2 - 14, top: below ? box.bottom + 6 : box.top - 44, fontSize: 32, lineHeight: "36px", width: 28, textAlign: "center", color: "#ffd24d" }}>{below ? "↑" : "↓"}</div>
       </>}
-      <div className="card" style={{ position: "fixed", left, width, margin: 0, ...place }}>
+      <div className="card" style={{ position: "fixed", left: 12, right: 12, maxWidth: 360, maxHeight: "40%", overflowY: "auto", margin: "0 auto", animation: "none", ...sheet }}>
         <p className="hint" style={{ margin: 0 }}>Step {i + 1} of {STEPS.length}</p>
         <h3>{title}</h3>
         <p>{text}</p>
